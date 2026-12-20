@@ -65,7 +65,8 @@ log "생성 정책: ${out}"
 draft="${RESULTS_DIR}/required-permissions.draft.md"
 "$PY" - "$out" > "$draft" <<'PYEOF'
 import json, sys, collections
-data = json.load(open(sys.argv[1]))
+sys.stdout.reconfigure(encoding="utf-8")  # Windows 기본(cp949)으로 쓰지 않게
+data = json.load(open(sys.argv[1], encoding="utf-8"))
 acts = collections.defaultdict(set)
 for p in data.get("generatedPolicyResult", {}).get("generatedPolicies", []):
     doc = json.loads(p["policy"])

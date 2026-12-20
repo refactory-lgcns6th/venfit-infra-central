@@ -1,10 +1,38 @@
-# 중앙 apply에 필요한 권한 (12/20 사전 점검에서 초안을 뽑음, 옮겨 적기 전)
+# 중앙 apply에 필요한 권한
 
-`scripts/precheck/80_permissions.sh`가 CloudTrail 기록으로 만든 초안(`precheck-results/<환경>/required-permissions.draft.md`)을 읽고 옮긴다.
+`scripts/precheck/80_permissions.sh`가 CloudTrail 기록으로 만든 초안(`precheck-results/<환경>/required-permissions.draft.md`)을 옮겼다.
 공개 레포라 계정 ID는 적지 않는다(`<ACCOUNT_ID>`).
 
-| 서비스 | 동작 | 비고 |
-|---|---|---|
-| (사전 점검 초안을 옮겨 적기 전) | | |
+- 뽑은 날: 2026-12-20 (12/20 사전 점검, `make precheck-permissions`)
+- 분석 기간: 2026-12-20 11:04 ~ 11:25 KST (중앙 bootstrap·apply·verify). **지우기(destroy) 전이라 Delete 계열은 들어 있지 않다**
+- 주체: 사전 점검용 IAM 사용자
+- 원본: `precheck-results/precheck/generated-policy.json`, `required-permissions.draft.md`(커밋하지 않음)
+- Access Analyzer 결과는 `isComplete: false`였다. 동작 단위로 뽑지 못하는 서비스는 빠지므로 아래 "손으로 더할 것"을 함께 준다.
 
-손으로 더할 것: `iam:PassRole`(배치 실행·작업 역할, Lambda 역할, 스케줄러 역할), S3 객체 단위 동작(데이터 이벤트는 기록에 없다).
+## 12/20 실제로 쓴 동작 (Access Analyzer)
+
+| 서비스 | 동작 |
+|---|---|
+| billing | GetBillingViewData |
+| budgets | ListTagsForResource, ModifyBudget, ViewBudget |
+| ec2 | AssociateRouteTable, AttachInternetGateway, AuthorizeSecurityGroupEgress, AuthorizeSecurityGroupIngress, CreateInternetGateway, CreateNetworkAclEntry, CreateRoute, CreateRouteTable, CreateSecurityGroup, CreateSubnet, CreateTags, CreateVpc, DeleteNetworkAclEntry, DescribeAvailabilityZones, DescribeInternetGateways, DescribeNetworkAcls, DescribeRouteTables, DescribeSecurityGroupRules, DescribeSecurityGroups, DescribeSubnets, DescribeVpcAttribute, DescribeVpcs, ModifyVpcAttribute, RevokeSecurityGroupEgress, RevokeSecurityGroupIngress |
+| ecr | CreateRepository, DescribeRepositories, GetLifecyclePolicy, ListTagsForResource, PutLifecyclePolicy, TagResource |
+| ecs | CreateCluster, DeregisterTaskDefinition, DescribeClusters, DescribeTaskDefinition, DescribeTasks, RegisterTaskDefinition, RunTask |
+| iam | AttachRolePolicy, CreateRole, CreateServiceLinkedRole, GetRole, GetRolePolicy, ListAttachedRolePolicies, ListRolePolicies, PutRolePolicy |
+| kms | CreateAlias, CreateGrant, CreateKey, Decrypt, DescribeKey, Encrypt, GenerateDataKey, GetKeyPolicy, GetKeyRotationStatus, GetPublicKey, ListAliases, ListResourceTags, PutKeyPolicy, TagResource |
+| lambda | AddPermission, AssociateRuntimeAlias, CreateFunction, CreateFunctionUrlConfig, GetFunction, GetFunctionCodeSigningConfig, GetFunctionUrlConfig, GetPolicy, ListVersionsByFunction, PassCapacityProvider |
+| logs | CreateLogGroup, DescribeLogGroups, DescribeLogStreams, ListTagsForResource, PutRetentionPolicy |
+| rds | AddTagsToResource, CreateDBInstance, CreateDBSubnetGroup, CreateTenantDatabase, DescribeDBInstances, DescribeDBSubnetGroups, ListTagsForResource |
+| s3 | CreateBucket, GetAccelerateConfiguration, GetBucketAcl, GetBucketCORS, GetBucketLogging, GetBucketObjectLockConfiguration, GetBucketOwnershipControls, GetBucketPolicy, GetBucketPublicAccessBlock, GetBucketRequestPayment, GetBucketTagging, GetBucketVersioning, GetBucketWebsite, GetEncryptionConfiguration, GetLifecycleConfiguration, GetReplicationConfiguration, PutBucketOwnershipControls, PutBucketPublicAccessBlock, PutBucketTagging, PutBucketVersioning, PutEncryptionConfiguration, PutLifecycleConfiguration |
+| secretsmanager | CreateSecret, DescribeSecret, GetResourcePolicy, GetSecretValue, PutResourcePolicy, PutSecretValue, TagResource |
+| sts | GetCallerIdentity |
+
+`billing`·`budgets`의 조회 동작, `ecs:RunTask`·`DescribeTasks`, `kms:Encrypt`·`GetPublicKey`는 verify(배치 1회 실행, 서명 확인)에서 나왔다. apply만 하는 역할에는 빼도 된다.
+
+## 손으로 더할 것
+
+- `iam:PassRole`: 배치 실행·작업 역할, Lambda 역할, 스케줄러 역할(Access Analyzer 생성 정책에 들어가지 않는다)
+- EventBridge Scheduler: `scheduler:CreateSchedule`, `GetSchedule`, `UpdateSchedule`, `DeleteSchedule`(`batch.tf`. 결과에 서비스가 아예 없다)
+- Lambda 태그·코드: `lambda:TagResource`, `ListTags`, `UpdateFunctionCode`, `UpdateFunctionConfiguration`, `RemovePermission`
+- S3 객체 단위 동작(데이터 이벤트는 기록에 없다)
+- **지우기용 Delete 계열 전부**: 분석 기간이 destroy 전이라 없다(예: `ec2:DeleteVpc`, `DeleteSubnet`, `DeleteSecurityGroup`, `rds:DeleteDBInstance`, `DeleteDBSubnetGroup`, `s3:DeleteBucket`, `lambda:DeleteFunction`, `DeleteFunctionUrlConfig`, `ecs:DeleteCluster`, `ecr:DeleteRepository`, `kms:ScheduleKeyDeletion`, `DeleteAlias`, `iam:DeleteRole`, `DeleteRolePolicy`, `DetachRolePolicy`, `logs:DeleteLogGroup`, `secretsmanager:DeleteSecret`, `budgets:DeleteBudget`)
