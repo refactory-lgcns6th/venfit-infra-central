@@ -100,3 +100,14 @@ resource "aws_lambda_function_url" "distribution_api" {
   function_name      = aws_lambda_function.distribution_api.function_name
   authorization_type = "NONE"
 }
+
+# 2025년 10월부터 새 함수 URL은 lambda:InvokeFunctionUrl과 lambda:InvokeFunction 두 권한이 모두 있어야 불린다.
+# InvokeFunctionUrl은 함수 URL을 만들 때 붙지만 InvokeFunction은 따로 붙여야 한다(12/20 사전 점검에서 403).
+# 조건(lambda:InvokedViaFunctionUrl)으로 함수 URL을 거칠 때만 허용한다. 직접 Invoke API로는 못 부른다.
+resource "aws_lambda_permission" "distribution_api_via_url" {
+  statement_id             = "VenfitInvokeViaFunctionUrl"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.distribution_api.function_name
+  principal                = "*"
+  invoked_via_function_url = true
+}

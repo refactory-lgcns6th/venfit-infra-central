@@ -52,7 +52,10 @@ else
   aws ecs describe-task-definition --task-definition "$TD_FAMILY" \
     | "$PY" "${REPO_ROOT}/scripts/precheck/task_def.py" "$FAMILY" "$DB_IMAGE" "$SIGN_IMAGE" \
         "${REPO_ROOT}/precheck/task/db-check.sh" "${REPO_ROOT}/precheck/task/sign-manifest.sh" > "${W}/precheck-task.json"
-  TD_ARN=$(aws ecs register-task-definition --cli-input-json "file://${W}/precheck-task.json" --query 'taskDefinition.taskDefinitionArn' --output text)
+  # Windows(Git Bash)의 aws.exe는 /c/... 경로를 못 읽는다(12/20). cygpath가 있으면 C:/... 꼴로 바꾼다
+  td_json="${W}/precheck-task.json"
+  if command -v cygpath >/dev/null 2>&1; then td_json=$(cygpath -m "$td_json"); fi
+  TD_ARN=$(aws ecs register-task-definition --cli-input-json "file://${td_json}" --query 'taskDefinition.taskDefinitionArn' --output text)
   subnets=$("$PY" -c 'import ast,sys; print(",".join(ast.literal_eval(sys.argv[1])))' "$SUBNETS")
   sgs=$("$PY" -c 'import ast,sys; print(",".join(ast.literal_eval(sys.argv[1])))' "$SGS")
   t0=$(date +%s)
@@ -65,8 +68,9 @@ else
   echo "$stopped" > "${RESULTS_DIR}/batch.txt"
   tid="${TASK##*/}"
   group=$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["containerDefinitions"][0]["logConfiguration"]["options"]["awslogs-group"])' "${W}/precheck-task.json")
-  dblog=$(aws logs get-log-events --log-group-name "$group" --log-stream-name "precheck-db/db-check/${tid}" --query 'events[].message' --output text 2>/dev/null)
-  signlog=$(aws logs get-log-events --log-group-name "$group" --log-stream-name "precheck-sign/sign/${tid}" --query 'events[].message' --output text 2>/dev/null)
+  # 로그 그룹 이름이 /로 시작해 Git Bash가 C:/Program Files/Git/...로 바꾸지 않게 한다(12/20)
+  dblog=$(MSYS_NO_PATHCONV=1 aws logs get-log-events --log-group-name "$group" --log-stream-name "precheck-db/db-check/${tid}" --query 'events[].message' --output text 2>/dev/null)
+  signlog=$(MSYS_NO_PATHCONV=1 aws logs get-log-events --log-group-name "$group" --log-stream-name "precheck-sign/sign/${tid}" --query 'events[].message' --output text 2>/dev/null)
   printf '%s\n---\n%s\n' "$dblog" "$signlog" >> "${RESULTS_DIR}/batch.txt"
   if grep -q "^sign 0" <<< "$stopped"; then result "배치 1회 실행" PASS "$(( $(date +%s) - t0 ))초, 작업 ${tid}"
   else result "배치 1회 실행" FAIL "${RESULTS_DIR}/batch.txt (이미지 받기, 실행 역할, 서브넷 공인 IP)"; fi
@@ -82,7 +86,13 @@ if [ "$DRY_RUN" -eq 1 ]; then
   run curl -s "${API}/manifest" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: <KEY>"
   dry_skip "배포 API 인증"; dry_skip "배포 API GET /manifest"; dry_skip "신호 금지 필드 거부"; dry_skip "신호 받기"
 else
-  CKEY=$(openssl rand -hex 32)
+  # 배포 API는 고객사 키를 실행 환경마다 한 번만 읽는다. verify를 다시 돌릴 때 새 키를 만들면 이미 떠 있는
+  # 실행 환경은 옛 키로 401을 낸다(12/20). 앞 실행의 link.env 키가 있으면 그대로 쓴다.
+  CKEY=""
+  if [ -f "${RESULTS_DIR}/link.env" ]; then
+    CKEY=$(sed -n 's/^CENTRAL_CUSTOMER_KEY=//p' "${RESULTS_DIR}/link.env")
+  fi
+  [ -n "$CKEY" ] || CKEY=$(openssl rand -hex 32)
   CHASH=$(printf '%s' "$CKEY" | openssl dgst -sha256 -r | cut -d' ' -f1)
   # 이미 있는 고객사 키는 그대로 두고 시험 고객사만 더한다
   cur=$(aws secretsmanager get-secret-value --secret-id "${NAME_PREFIX}/customer-keys" --query SecretString --output text 2>/dev/null)

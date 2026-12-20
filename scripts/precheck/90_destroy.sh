@@ -32,7 +32,8 @@ done
 log "2) terraform destroy"
 t0=$(date +%s)
 run terraform init -input=false -reconfigure -backend-config="$BACKEND_FILE"
-run terraform destroy -input=false -var-file="$VAR_FILE"
+# 위 confirm에서 이미 물었다. -auto-approve가 없으면 -input=false 때문에 "error asking for approval: EOF"로 멈춘다(고객사 12/19·12/20)
+run terraform destroy -input=false -auto-approve -var-file="$VAR_FILE"
 log "destroy 걸린 시간: $(( $(date +%s) - t0 ))초"
 if [ "$DRY_RUN" -eq 0 ]; then echo "| destroy 끝 | $(date '+%Y-%m-%d %H:%M:%S') | $(( $(date +%s) - t0 )) |" >> "${RESULTS_DIR}/apply-times.md"; fi
 log "3) 삭제 대기 비밀 값 바로 지우기(사전 점검만)"
