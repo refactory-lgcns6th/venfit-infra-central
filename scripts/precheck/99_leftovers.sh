@@ -64,7 +64,8 @@ show "IAM 역할" "$(query aws iam list-roles --query "Roles[?starts_with(RoleNa
   "aws iam delete-role --role-name %s   # 붙은 정책을 먼저 뗀다"
 show "CloudTrail 추적" "$(query aws cloudtrail describe-trails --query "trailList[?starts_with(Name, '${P}')].Name" --output text)" \
   "aws cloudtrail delete-trail --name %s"
-show "Access Analyzer 역할" "$(query aws iam list-roles --path-prefix /service-role/ --query "Roles[?RoleName=='AccessAnalyzerMonitorServiceRole_${P}'].RoleName" --output text)" \
+# --path-prefix /service-role/은 Git Bash가 C:/Program Files/Git/...로 바꿔 오류가 나고 PASS로 보였다(12/20). 이름으로만 찾는다
+show "Access Analyzer 역할" "$(query aws iam list-roles --query "Roles[?RoleName=='AccessAnalyzerMonitorServiceRole_${P}'].RoleName" --output text)" \
   "aws iam delete-role-policy --role-name %s --policy-name read-precheck-trail && aws iam delete-role --role-name %s"
 
 if [ "$DRY_RUN" -eq 0 ]; then
