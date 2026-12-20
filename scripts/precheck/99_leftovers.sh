@@ -20,7 +20,8 @@ if [ "$ENV_NAME" = "precheck" ]; then
     log "사전 점검 추적·Access Analyzer 역할 지우기"
     confirm "80_permissions.sh로 권한 목록을 뽑았는가? 추적과 로그를 지운다."
     run terraform -chdir="$BOOT" workspace select "$ENV_NAME"
-    run terraform -chdir="$BOOT" apply -input=false -var "aws_profile=${AWS_PROFILE:-}" \
+    # 바로 위 confirm에서 이미 물었다. -auto-approve가 없으면 "error asking for approval: EOF"로 멈춘다
+    run terraform -chdir="$BOOT" apply -input=false -auto-approve -var "aws_profile=${AWS_PROFILE:-}" \
       -var create_github_roles=false -var create_precheck_trail=false
   else
     log "사전 점검 추적이 이미 없다"
@@ -63,7 +64,8 @@ show "IAM 역할" "$(query aws iam list-roles --query "Roles[?starts_with(RoleNa
   "aws iam delete-role --role-name %s   # 붙은 정책을 먼저 뗀다"
 show "CloudTrail 추적" "$(query aws cloudtrail describe-trails --query "trailList[?starts_with(Name, '${P}')].Name" --output text)" \
   "aws cloudtrail delete-trail --name %s"
-show "Access Analyzer 역할" "$(query aws iam list-roles --path-prefix /service-role/ --query "Roles[?RoleName=='AccessAnalyzerMonitorServiceRole_${P}'].RoleName" --output text)" \
+# --path-prefix /service-role/은 Git Bash가 C:/Program Files/Git/...로 바꿔 오류가 나고 PASS로 보였다(12/20). 이름으로만 찾는다
+show "Access Analyzer 역할" "$(query aws iam list-roles --query "Roles[?RoleName=='AccessAnalyzerMonitorServiceRole_${P}'].RoleName" --output text)" \
   "aws iam delete-role-policy --role-name %s --policy-name read-precheck-trail && aws iam delete-role --role-name %s"
 
 if [ "$DRY_RUN" -eq 0 ]; then

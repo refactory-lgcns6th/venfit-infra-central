@@ -25,8 +25,17 @@ import os
 import re
 
 import boto3
+from botocore.config import Config
 
-s3 = boto3.client("s3")
+# 서명 URL은 리전 엔드포인트(<버킷>.s3.<리전>.amazonaws.com)로 만든다. 기본 클라이언트는 전역 엔드포인트
+# (<버킷>.s3.amazonaws.com)로 서명해, 새로 만든 서울 버킷에서 "region is wrong; expecting us-east-1"(400)이 났다(12/20).
+_REGION = os.environ.get("AWS_REGION", "ap-northeast-2")
+s3 = boto3.client(
+    "s3",
+    region_name=_REGION,
+    endpoint_url=f"https://s3.{_REGION}.amazonaws.com",
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+)
 sm = boto3.client("secretsmanager")
 BUCKET = os.environ["BUNDLE_BUCKET"]
 TTL = int(os.environ.get("URL_TTL_SECONDS", "300"))
