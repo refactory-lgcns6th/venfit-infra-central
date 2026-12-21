@@ -8,7 +8,7 @@ aws_profile = "TODO(사람)"
 # TODO(사람): 예산 알림을 받을 메일
 budget_emails = ["TODO(사람)"]
 
-budget_limit_usd = 10
+budget_limit_usd = 20 # 사전 점검(개인 계정). 50·80·100% 알림
 
 # 매일 03:00 수집은 끈다. 30_verify.sh가 손으로 한 번 돌린다
 collector_schedule_enabled = false

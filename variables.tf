@@ -121,8 +121,20 @@ variable "collector_schedule_enabled" {
 
 # ---------- 비용 ----------
 variable "budget_limit_usd" {
-  type    = number
-  default = 30
+  description = "월 예산(USD). 환경마다 envs/<환경>.tfvars에서 정한다: 운영(prod) 30, 사전 점검(precheck) 20"
+  type        = number
+  default     = 30
+}
+
+variable "budget_alert_thresholds" {
+  description = "실제 금액이 예산의 몇 %를 넘으면 메일을 보낼지. 예측 100% 알림은 따로 하나 더 있다(예산 하나에 알림 5개까지)"
+  type        = list(number)
+  default     = [50, 80, 100]
+
+  validation {
+    condition     = length(var.budget_alert_thresholds) <= 4 && alltrue([for t in var.budget_alert_thresholds : t > 0])
+    error_message = "알림 비율은 4개 이하, 0보다 커야 한다(예측 100% 알림을 합쳐 5개 한도)."
+  }
 }
 
 variable "budget_emails" {
