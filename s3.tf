@@ -1,6 +1,7 @@
 # raw    : 크롤링·공공데이터 원문 (업체 x URL 최신본 + 직전본 30일)
 # bundle : 고객사에 내려줄 Parquet 배포 묶음 (스냅샷 + 변경분 + 서명)
 #          signals/<고객사ID>/ 에는 고객사가 올린 승인 신호(다섯 필드)를 둔다. 90일 뒤 삭제
+#          neptune/ 에는 고객사 Neptune 일괄 적재용 openCypher CSV(노드·관계)를 둔다. 다른 묶음 파일과 같이 manifest에 넣어 서명한다
 locals {
   buckets = {
     raw    = "${local.name}-raw-${local.account_id}"

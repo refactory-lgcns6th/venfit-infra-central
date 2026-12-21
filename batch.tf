@@ -108,6 +108,11 @@ resource "aws_ecs_task_definition" "collector" {
         # 신호: bundle 버킷 signals/<고객사ID>/ 를 읽고, 서로 다른 고객사 수가 이 값 이상일 때만 승격한다
         { name = "SIGNALS_PREFIX", value = "signals/" },
         { name = "SIGNAL_MIN_CUSTOMERS", value = tostring(var.signal_min_customers) },
+        # 스펙 분해(작업 지시 v9): Bedrock Global 추론 프로필 ID와 하루 호출 상한(bedrock.tf)
+        { name = "SPEC_MODEL_ID", value = "global.${var.spec_model_id}" },
+        { name = "SPEC_LLM_DAILY_CALL_LIMIT", value = tostring(var.spec_llm_daily_call_limit) },
+        # Neptune 일괄 적재용 openCypher CSV(노드·관계 파일). bundle 버킷 neptune/ 아래, 같은 KMS 서명 범위(manifest)에 넣는다
+        { name = "NEPTUNE_PREFIX", value = "neptune/" },
     ])
     secrets = concat(
       [for db in aws_db_instance.central : { name = "DB_CREDENTIALS", valueFrom = db.master_user_secret[0].secret_arn }],

@@ -113,6 +113,22 @@ variable "collector_schedule" {
   default     = "cron(0 3 * * ? *)"
 }
 
+variable "spec_model_id" {
+  description = "스펙 분해에 쓰는 Bedrock 모델 ID(작업 지시 v9 PR D). Global 추론 프로필 global.<ID>로만 부른다. 서울은 Claude Haiku 5.5를 global로만 제공"
+  type        = string
+  default     = "anthropic.claude-haiku-5-5"
+}
+
+variable "spec_llm_daily_call_limit" {
+  description = "배치가 하루에 스펙 분해로 부를 수 있는 LLM 호출 상한(환경 변수 SPEC_LLM_DAILY_CALL_LIMIT, 앱이 지킨다). 서로 다른 스펙 값만 한 번씩 분해하므로 첫날 뒤에는 새 값만 부른다. 500회 × 약 1천 토큰이면 하루 0.1 USD 안팎(Haiku 5.5)"
+  type        = number
+  default     = 500
+  validation {
+    condition     = var.spec_llm_daily_call_limit >= 0
+    error_message = "0 이상. 0이면 스펙 분해를 하지 않는다."
+  }
+}
+
 variable "collector_schedule_enabled" {
   description = "비용이 걱정되면 false로 두고 손으로만 돌린다"
   type        = bool
