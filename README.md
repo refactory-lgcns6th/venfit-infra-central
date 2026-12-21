@@ -14,6 +14,7 @@
 | `batch.tf` | ECS Fargate 작업 + EventBridge Scheduler(매일 03:00 KST) | 같은 작업으로 `migrate`도 실행 |
 | `api.tf` | 배포 API(Lambda 함수 URL) | 고객사 키 확인 → S3 서명 URL, 신호 받기. VPC 밖 |
 | `secrets.tf` | 공공 API 키, 고객사 키 자리 | 값은 코드에 넣지 않음 |
+| `bedrock.tf` | 스펙 분해용 Bedrock 호출 권한(수집 배치 작업 역할, Claude Haiku 5.5 Global 추론 프로필만) | 하루 호출 상한 `spec_llm_daily_call_limit`(기본 500). 중앙 계정에서도 모델 사용 신청 필요 |
 | `kms.tf` | 배포 묶음 서명 키 (KMS 비대칭, ECC_NIST_P256) | 배치는 서명만, 배포 API는 공개키 읽기만 |
 | `budget.tf` | 월 예산 경보(prod 30, precheck 20 USD. 실제 50·80·100% + 예측 100%) | `budget_limit_usd`, `budget_alert_thresholds` |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할. 사전 점검만 권한 목록용 추적·Access Analyzer 역할(`create_precheck_trail`, `precheck_trail.tf`) | 계정마다 맨 처음 한 번 |
@@ -105,6 +106,19 @@ aws secretsmanager put-secret-value --secret-id venfit-central/customer-keys \
 | `key_id` | 서명한 KMS 키 ARN |
 | `signature` | 위 필드를 정해진 순서로 직렬화한 값에 대한 ECDSA_SHA_256 서명 (base64) |
 
+### Neptune 적재 파일 (`neptune/`, 작업 지시 v9)
+
+고객사 Neptune(부품 스펙 그래프)에 넣을 openCypher CSV다. 수집 배치가 만든다.
+
+- 경로: bundle 버킷 `neptune/<버전>/nodes/*.csv`(노드)와 `neptune/<버전>/edges/*.csv`(관계). 배치 환경 변수 `NEPTUNE_PREFIX`(`neptune/`).
+- 형식: Neptune 일괄 적재의 openCypher CSV(`format = opencypher`).
+  - 노드 파일 머리글: `:ID`, `:LABEL`, 속성은 `이름:형식`(예: `diameter_mm:Double`).
+  - 관계 파일 머리글: `:ID`, `:START_ID`, `:END_ID`, `:TYPE`.
+  - 출처: https://docs.aws.amazon.com/neptune/latest/userguide/bulk-load-data.html (`format` 값 `opencypher`)
+- 서명: 다른 묶음 파일과 같이 `manifest.json`의 `files`(S3 키와 `sha256`)에 넣는다. 서명 키·범위는 따로 두지 않는다.
+- 받는 쪽: 고객사 동기화 작업이 manifest 서명과 `sha256`을 확인한다. 그다음 CSV를 고객사 S3(mirror 버킷 `neptune/`)에 복사하고 Neptune 적재를 시작한다. 앱 코드는 이 레포 밖이다.
+- 스펙 분해: 배치는 **서로 다른 스펙 값만 한 번씩** LLM(`SPEC_MODEL_ID` = `global.anthropic.claude-haiku-5-5`)으로 분해한다. 하루 호출은 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다(고객사 거래 정보 없음). Global 추론이라 해외 리전에서 처리될 수 있다.
+
 ## 처음 시작하는 순서 (계정 만든 뒤)
 
 사전 점검(12/20에 끝냄. venfit-infra-customer와 같은 개인 계정, 고객사를 지운 뒤 만들고 같은 날 지움)은 [docs/precheck.md](docs/precheck.md)의 `make precheck-*` 명령으로 한다(`envs/precheck.tfvars.example`, `scripts/precheck/`). 아래는 운영 계정 순서다.
@@ -170,5 +184,5 @@ terraform validate
 
 ## 예상 비용 (서울, 50일)
 
-약 $45~55. RDS t4g.micro 약 $30, 저장소 약 $5, 공인 IP 약 $6, Fargate·S3·Lambda 약 $10 이하.
+약 $45~55. RDS t4g.micro 약 $30, 저장소 약 $5, 공인 IP 약 $6, Fargate·S3·Lambda 약 $10 이하. 스펙 분해 Bedrock(Haiku 5.5)은 하루 상한 500회 기준 월 $3 안팎(대부분은 첫 실행 때만 분해).
 NAT와 인터페이스 엔드포인트를 두지 않아 고정비를 줄였다.
