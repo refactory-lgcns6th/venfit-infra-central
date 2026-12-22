@@ -14,7 +14,7 @@
 | `batch.tf` | ECS Fargate 작업 + EventBridge Scheduler(매일 03:00 KST) | 같은 작업으로 `migrate`도 실행 |
 | `api.tf` | 배포 API(Lambda 함수 URL) | 고객사 키 확인 → S3 서명 URL, 신호 받기. VPC 밖 |
 | `secrets.tf` | 공공 API 키, 고객사 키 자리 | 값은 코드에 넣지 않음 |
-| `bedrock.tf` | 스펙 분해용 Bedrock 호출 권한(수집 배치 작업 역할, Claude Haiku 5.5 Global 추론 프로필만) | 하루 호출 상한 `spec_llm_daily_call_limit`(기본 500). 중앙 계정에서도 모델 사용 신청 필요 |
+| `bedrock.tf` | 배치의 Bedrock 호출 권한(Global 추론 프로필만: 스펙 분해 Claude Haiku 5.5, 스키마 생성 Claude Sonnet 5.5) | 하루 호출 상한 `spec_llm_daily_call_limit`(기본 500). 중앙 계정에서도 모델 사용 신청 필요 |
 | `neo4j.tf` | 중앙 Neo4j(부품 스펙 그래프 원본): EC2 t4g.medium 1대, 시작·중지 스케줄, 주 1회 스냅샷 2개 | 매일 02:30~05:30만 켬. 비공개 서브넷, 공인 IP 없음, 접속은 SSM만. `enable_central_neo4j`로 끌 수 있음 |
 | `kms.tf` | 배포 묶음 서명 키 (KMS 비대칭, ECC_NIST_P256) | 배치는 서명만, 배포 API는 공개키 읽기만 |
 | `budget.tf` | 월 예산 경보(prod 30, precheck 20 USD. 실제 50·80·100% + 예측 100%) | `budget_limit_usd`, `budget_alert_thresholds` |
@@ -107,18 +107,28 @@ aws secretsmanager put-secret-value --secret-id venfit-central/customer-keys \
 | `key_id` | 서명한 KMS 키 ARN |
 | `signature` | 위 필드를 정해진 순서로 직렬화한 값에 대한 ECDSA_SHA_256 서명 (base64) |
 
-### Neptune 적재 파일 (`neptune/`, 작업 지시 v9)
+### 그래프 묶음 (`graph/`, `schema/`, 작업 지시 v10)
 
-고객사 Neptune(부품 스펙 그래프)에 넣을 openCypher CSV다. 수집 배치가 만든다.
+고객사 Neo4j 읽기 전용 사본에 넣을 파일이다. 수집 배치가 만든다(앱 코드는 이 레포 밖).
 
-- 경로: bundle 버킷 `neptune/<버전>/nodes/*.csv`(노드)와 `neptune/<버전>/edges/*.csv`(관계). 배치 환경 변수 `NEPTUNE_PREFIX`(`neptune/`).
-- 형식: Neptune 일괄 적재의 openCypher CSV(`format = opencypher`).
-  - 노드 파일 머리글: `:ID`, `:LABEL`, 속성은 `이름:형식`(예: `diameter_mm:Double`).
-  - 관계 파일 머리글: `:ID`, `:START_ID`, `:END_ID`, `:TYPE`.
-  - 출처: https://docs.aws.amazon.com/neptune/latest/userguide/bulk-load-data.html (`format` 값 `opencypher`)
-- 서명: 다른 묶음 파일과 같이 `manifest.json`의 `files`(S3 키와 `sha256`)에 넣는다. 서명 키·범위는 따로 두지 않는다.
-- 받는 쪽: 고객사 동기화 작업이 manifest 서명과 `sha256`을 확인한다. 그다음 CSV를 고객사 S3(mirror 버킷 `neptune/`)에 복사하고 Neptune 적재를 시작한다. 앱 코드는 이 레포 밖이다.
-- 스펙 분해: 배치는 **서로 다른 스펙 값만 한 번씩** LLM(`SPEC_MODEL_ID` = `global.anthropic.claude-haiku-5-5`)으로 분해한다. 하루 호출은 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다(고객사 거래 정보 없음). Global 추론이라 해외 리전에서 처리될 수 있다.
+| 파일 | 내용 |
+|---|---|
+| `graph/base-vN.dump` | 기준 덤프(`neo4j-admin database dump neo4j`). 첫 설치, 변경분이 10개를 넘을 때, 주 1회 |
+| `graph/delta-vN.cypher` | v(N-1) → vN 변경분. 한 줄에 한 문장 |
+| `graph/manifest.json` | 이전·새·기준 버전, 변경분 목록, 해시, 라벨·관계 종류, 노드·관계 수 |
+| `schema/<스펙 종류>.json` | 스펙별 스키마 |
+
+- **서명**: 위 파일을 모두 다른 묶음 파일과 같이 `manifest.json`의 `files`(S3 키와 `sha256`)에 넣는다. 서명 키·범위를 따로 두지 않는다.
+- **`graph/manifest.json` 형식과 변경분 규칙**(허용 문장, 라벨)은 받는 쪽인 [venfit-deploy `apps/neo4j/README.md`](https://github.com/refactory-lgcns6th/venfit-deploy/blob/main/apps/neo4j/README.md)에 있다. 고객사 파드가 그 형식대로 검사하고, 어긋나면 적재하지 않는다.
+- 이미 낸 덤프·변경분은 같은 이름으로 덮지 않는다. 고객사가 받는 중일 수 있다.
+
+배치가 하는 순서
+1. 서로 다른 스펙 값만 한 번씩 LLM으로 분해한다. 기본은 `SPEC_MODEL_ID`(Haiku 5.5), 스키마 생성(스펙 종류마다 한 번)만 `SCHEMA_MODEL_ID`(Sonnet 5.5). 하루 호출은 합쳐서 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다. Global 추론이라 해외 리전에서 처리될 수 있다.
+2. LLM 결과를 먼저 **중앙 RDS**에 저장한다(정본).
+3. RDS를 읽어 Cypher(`MERGE`·`SET`·`DETACH DELETE`)를 조립하고 중앙 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`)에 쓴다.
+4. 변경분 또는 새 기준 덤프 → `graph/manifest.json` → 서명한 `manifest.json` 순서로 올린다.
+
+**정해야 할 것(데이터팀)**: Community 덤프는 DB를 멈추고 그 서버 디스크에서 떠야 한다. 배치(Fargate)가 bolt로 원격에서 뜰 수는 없다. 두 가지 가운데 하나를 고르면 필요한 권한을 더한다. (가) 배치 컨테이너 안에 같은 버전 Neo4j를 잠깐 띄워 RDS로 채운 뒤 덤프한다(권한 추가 없음). (나) SSM 명령으로 중앙 EC2에서 덤프해 S3에 올린다(배치 역할에 `ssm:SendCommand`, EC2 역할에 `graph/` 쓰기가 더 필요).
 
 ## 중앙 Neo4j (`neo4j.tf`, 작업 지시 v10)
 
@@ -197,7 +207,7 @@ terraform validate
 
 ## 예상 비용 (서울, 50일)
 
-약 $45~55. RDS t4g.micro 약 $30, 저장소 약 $5, 공인 IP 약 $6, Fargate·S3·Lambda 약 $10 이하. 스펙 분해 Bedrock(Haiku 5.5)은 하루 상한 500회 기준 월 $3 안팎(대부분은 첫 실행 때만 분해).
+약 $45~55. RDS t4g.micro 약 $30, 저장소 약 $5, 공인 IP 약 $6, Fargate·S3·Lambda 약 $10 이하. 스펙 분해 Bedrock(Haiku 5.5)은 하루 상한 500회 기준 월 $3 안팎(대부분은 첫 실행 때만 분해). Sonnet 5.5는 스펙 종류마다 한 번이라 적다.
 중앙 Neo4j는 월 약 $7~8(하루 3시간 EC2 $3.9, 디스크 30GB $2.7, 스냅샷 $1 이하).
 **합치면 한 달 약 $35~40으로 월 예산 알림($30)을 넘을 수 있다.** 알림 금액은 그대로 둔다(작업 지시 v10).
 NAT와 인터페이스 엔드포인트를 두지 않아 고정비를 줄였다.

@@ -34,6 +34,7 @@ venfit-infra-customer 사전 점검과 **같은 계정, 같은 IAM 사용자**�
 |---|---|---|
 | 배치 1회 실행 | 수집 배치 작업 정의의 역할·네트워크·환경 변수를 그대로 쓰고, 컨테이너만 공개 이미지 두 개로 바꾼 작업(`venfit-central-precheck`)을 한 번 돌린다(수집 이미지는 아직 없다) | `precheck-results/precheck/batch.txt`: 이미지 받기(퍼블릭 서브넷 공인 IP), 실행 역할 비밀 값 권한 |
 | 중앙 DB 연결 | 배치 안 `psql`(postgres 16.16-alpine)로 접속, `sslmode=require` | DB 보안 그룹(배치 SG만 허용), RDS 관리 비밀 값 |
+| 중앙 Neo4j 접속(배치 SG), 끄기 | EC2를 켜고 배치 작업 안에서 `cypher-shell`로 합성 노드 1개를 쓰고 지운 뒤 EC2를 끈다. 첫 부팅이면 Docker 설치까지 몇 분 기다린다 | 보안 그룹(배치 SG만 7687), 첫 부팅 기록 `/var/log/cloud-init-output.log`(SSM 접속). SSM에 안 뜨면 IPv6 나가기(`network.tf` egress-only 게이트웨이) |
 | KMS 서명(배치 역할) | 배치 역할로 `kms:Sign` → 봉투 형식 `manifest.json`을 bundle 버킷에 | 키 정책 `CollectorSignOnly`, 배치 역할 S3 쓰기 |
 | 배포 API 인증 | 키 없음·틀린 키 → 401 | Lambda 로그 `/aws/lambda/venfit-central-distribution-api`. 모든 요청이 403 "requires both"면 함수 URL의 `lambda:InvokeFunction` 권한(`aws_lambda_permission.distribution_api_via_url`, 12/20) |
 | 배포 API GET /manifest | 시험 고객사 키(`customer-keys`에 해시만 더한다, 기존 키는 그대로) → 200 | 비밀 값 `customer-keys` 형식 `{고객사ID: sha256(키)}` |

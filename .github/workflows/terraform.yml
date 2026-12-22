@@ -57,11 +57,16 @@ jobs:
         run: shellcheck --version && shellcheck -x -P scripts/precheck scripts/precheck/*.sh && shellcheck -s sh precheck/task/*.sh
       - name: dry-run
         run: make precheck-dry-run ENV=precheck && make precheck-dry-run ENV=prod
-      - name: task_def.py
+      - name: task_def.py (중앙 Neo4j가 없을 때와 있을 때)
         run: |
-          echo '{"taskDefinition":{"taskRoleArn":"t","executionRoleArn":"e","networkMode":"awsvpc","cpu":"1024","memory":"2048","containerDefinitions":[{"environment":[],"secrets":[{"name":"DB_CREDENTIALS","valueFrom":"a"},{"name":"PUBLIC_API_KEYS","valueFrom":"b"}],"logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"g","awslogs-region":"r","awslogs-stream-prefix":"c"}}}]}}' \
-            | python3 scripts/precheck/task_def.py f db sign precheck/task/db-check.sh precheck/task/sign-manifest.sh \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["containerDefinitions"]; assert [x["name"] for x in c]==["db-check","sign"]; assert [s["name"] for s in c[0]["secrets"]]==["DB_CREDENTIALS"]; print("ok")'
+          set -euo pipefail
+          t() { # $1 환경 변수 JSON, $2 더할 비밀 값 JSON, $3 기대하는 컨테이너 이름
+            echo '{"taskDefinition":{"taskRoleArn":"t","executionRoleArn":"e","networkMode":"awsvpc","cpu":"1024","memory":"2048","containerDefinitions":[{"environment":['"$1"'],"secrets":[{"name":"DB_CREDENTIALS","valueFrom":"a"},{"name":"PUBLIC_API_KEYS","valueFrom":"b"}'"$2"'],"logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"g","awslogs-region":"r","awslogs-stream-prefix":"c"}}}]}}' \
+              | python3 scripts/precheck/task_def.py f db sign precheck/task/db-check.sh precheck/task/sign-manifest.sh neo4j precheck/task/neo4j-check.sh \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["containerDefinitions"]; assert [x["name"] for x in c]==sys.argv[1].split(","), c; assert [s["name"] for s in c[0]["secrets"]]==["DB_CREDENTIALS"]; print("ok")' "$3"
+          }
+          t '' '' db-check,sign
+          t '{"name":"NEO4J_URI","value":"bolt://x:7687"}' ',{"name":"NEO4J_USER","valueFrom":"c"},{"name":"NEO4J_PASSWORD","valueFrom":"d"}' db-check,neo4j-check,sign
 
   security:
     runs-on: ubuntu-latest

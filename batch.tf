@@ -40,7 +40,7 @@ data "aws_iam_policy_document" "collector_execution_secrets" {
   statement {
     actions = ["secretsmanager:GetSecretValue"]
     resources = concat(
-      [aws_secretsmanager_secret.public_api_keys.arn],
+      [aws_secretsmanager_secret.public_api_keys.arn, aws_secretsmanager_secret.neo4j_auth.arn],
       [for db in aws_db_instance.central : db.master_user_secret[0].secret_arn],
     )
   }
@@ -108,15 +108,24 @@ resource "aws_ecs_task_definition" "collector" {
         # 신호: bundle 버킷 signals/<고객사ID>/ 를 읽고, 서로 다른 고객사 수가 이 값 이상일 때만 승격한다
         { name = "SIGNALS_PREFIX", value = "signals/" },
         { name = "SIGNAL_MIN_CUSTOMERS", value = tostring(var.signal_min_customers) },
-        # 스펙 분해(작업 지시 v9): Bedrock Global 추론 프로필 ID와 하루 호출 상한(bedrock.tf)
+        # LLM(bedrock.tf): Global 추론 프로필 ID와 하루 호출 상한(두 모델 합계). SCHEMA_MODEL_ID는 스펙 종류마다 한 번, 스키마를 만들 때만
         { name = "SPEC_MODEL_ID", value = "global.${var.spec_model_id}" },
+        { name = "SCHEMA_MODEL_ID", value = "global.${var.schema_model_id}" },
         { name = "SPEC_LLM_DAILY_CALL_LIMIT", value = tostring(var.spec_llm_daily_call_limit) },
-        # Neptune 일괄 적재용 openCypher CSV(노드·관계 파일). bundle 버킷 neptune/ 아래, 같은 KMS 서명 범위(manifest)에 넣는다
-        { name = "NEPTUNE_PREFIX", value = "neptune/" },
-    ])
+        # 그래프 묶음(기준 덤프·변경분·graph/manifest.json)과 스펙별 스키마 JSON. bundle 버킷, 같은 KMS 서명 범위(manifest)
+        { name = "GRAPH_PREFIX", value = "graph/" },
+        { name = "SCHEMA_PREFIX", value = "schema/" },
+      ],
+      # 중앙 Neo4j(neo4j.tf). 사설 IP는 켜고 꺼도 바뀌지 않는다. 배치 30분 전에 켜진다
+      [for i in aws_instance.neo4j : { name = "NEO4J_URI", value = "bolt://${i.private_ip}:7687" }],
+    )
     secrets = concat(
       [for db in aws_db_instance.central : { name = "DB_CREDENTIALS", valueFrom = db.master_user_secret[0].secret_arn }],
       [{ name = "PUBLIC_API_KEYS", valueFrom = aws_secretsmanager_secret.public_api_keys.arn }],
+      [
+        { name = "NEO4J_USER", valueFrom = "${aws_secretsmanager_secret.neo4j_auth.arn}:username::" },
+        { name = "NEO4J_PASSWORD", valueFrom = "${aws_secretsmanager_secret.neo4j_auth.arn}:password::" },
+      ],
     )
     logConfiguration = {
       logDriver = "awslogs"
