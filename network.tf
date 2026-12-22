@@ -1,6 +1,7 @@
 # 중앙 VPC
 # - 퍼블릭 서브넷: 수집 배치(Fargate, 공인 IP로 바로 밖에 나감)
-# - 프라이빗 서브넷: RDS
+# - DB 서브넷: RDS
+# - 프라이빗 서브넷 1개: 중앙 Neo4j(neo4j.tf). 공인 IP 없이 IPv6 나가기 전용 게이트웨이로만 나간다(들어오는 길 없음, 시간 요금 없음)
 # - NAT 없음(비용). 배포 API Lambda는 VPC 밖에 둔다.
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
@@ -12,6 +13,14 @@ module "vpc" {
 
   public_subnets   = [for i, _ in var.azs : cidrsubnet(var.vpc_cidr, 8, i)]
   database_subnets = [for i, _ in var.azs : cidrsubnet(var.vpc_cidr, 8, i + 10)]
+
+  private_subnets = [cidrsubnet(var.vpc_cidr, 8, 20)]
+
+  # IPv6는 프라이빗 서브넷에만 준다(퍼블릭·DB 서브넷은 IPv4 그대로)
+  enable_ipv6                                    = true
+  create_egress_only_igw                         = true
+  private_subnet_ipv6_prefixes                   = [20]
+  private_subnet_assign_ipv6_address_on_creation = true
 
   create_database_subnet_group       = true
   create_database_subnet_route_table = true

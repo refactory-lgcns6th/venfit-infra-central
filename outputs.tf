@@ -50,3 +50,18 @@ output "bundle_signing_key_arn" {
 output "bundle_signing_key_alias" {
   value = aws_kms_alias.bundle_signing.name
 }
+
+output "neo4j_instance_id" {
+  description = "중앙 Neo4j EC2. 접속: aws ssm start-session --target <ID>. enable_central_neo4j = false 이면 null"
+  value       = one(aws_instance.neo4j[*].id)
+}
+
+output "neo4j_uri" {
+  description = "수집 배치가 쓰는 주소(사설 IP, 켜고 꺼도 바뀌지 않는다)"
+  value       = one([for i in aws_instance.neo4j : "bolt://${i.private_ip}:7687"])
+}
+
+output "neo4j_auth_secret_arn" {
+  description = "중앙 Neo4j 계정 비밀 값 위치"
+  value       = aws_secretsmanager_secret.neo4j_auth.arn
+}
