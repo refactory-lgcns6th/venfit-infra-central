@@ -9,7 +9,7 @@
 |---|---|---|
 | `network.tf` | VPC, 퍼블릭 서브넷(수집 배치), 프라이빗 서브넷(DB), 보안 그룹 | NAT 없음 |
 | `rds.tf` | PostgreSQL 16, db.t4g.micro, 단일 AZ | `enable_central_db`(기본 true)로 끌 수 있음. 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
-| `s3.tf` | `raw`(크롤링·공공데이터 원문), `bundle`(Parquet 배포 묶음, `signals/<고객사ID>/` 신호) | 퍼블릭 차단, 암호화, 직전본 30일, 신호 90일 |
+| `s3.tf` | `raw`(크롤링·공공데이터 원문), `bundle`(Parquet 배포 묶음, `signals/<고객사ID>/` 신호) | 퍼블릭 차단, 암호화, 직전본 30일, 신호 1년 |
 | `ecr.tf` | 수집 배치 이미지 저장소 | 최근 10개만 보관 |
 | `batch.tf` | ECS Fargate 작업 + EventBridge Scheduler(매일 03:00 KST) | 같은 작업으로 `migrate`도 실행 |
 | `api.tf` | 배포 API(Lambda 함수 URL) | 고객사 키 확인 → S3 서명 URL, 신호 받기. VPC 밖 |
@@ -37,7 +37,7 @@
 | `GET /manifest` | 변경분 받기. 5분짜리 S3 서명 URL을 돌려준다 |
 | `POST /signals` | 관리자가 승인한 신호 올리기 (아래 형식) |
 
-신호 형식 (아키텍처 v2.2). 신호 하나는 정확히 다섯 필드다.
+신호 형식 (아키텍처 v2.2, 작업 지시 v10). 신호 하나는 다섯 필드와 신호 ID다.
 
 ```json
 {"signals": [{
@@ -56,12 +56,16 @@
 | `spec` | 표준 규격 축 + 값 | `axis`, `value` 각 1~100자 |
 | `evidence` | 근거 유형 | `goods_received`(입고 완료)만 |
 | `base_month` | 기준 월 | `YYYY-MM`, 이번 달까지 |
+| `signal_id` | 신호 ID | 위 다섯 필드의 sha256(소문자 64자리). 안 보내면 서버가 만든다. 내용과 다르면 거부 |
 
-- **금지 필드가 하나라도 있으면 요청 전체를 400으로 거부한다**: `customer_name`, `customer_id`, `internal_item_name`, `item_code`, `quantity`, `unit_price`, `due_date`, `transaction_date`, `po_number`(중첩된 곳까지 본다). 다섯 필드 밖의 값도 거부한다.
-- **멱등 수신**: 신호마다 내용 해시(`signal_hash`)를 붙이고, 요청 전체 해시를 객체 이름으로 쓴다(`signals/<고객사ID>/<해시>.json`). 같은 내용을 다시 보내면 같은 객체를 덮어쓸 뿐이다. 응답 `{"accepted": n, "id": "<해시>"}`.
-- 받은 신호는 90일 뒤 지운다. Lambda(VPC 밖)는 `signals/` 접두사에만 쓸 수 있다.
-- **승격**: 수집 배치가 `signals/`를 읽어 (공급사, 품목, 규격)마다 **서로 다른 고객사 수가 `SIGNAL_MIN_CUSTOMERS`(변수 `signal_min_customers`, 기본 3) 이상일 때만** 승격한다. 같은 고객사의 중복은 (고객사, `signal_hash`)로 없앤다.
-- **동의 철회**: 그 고객사의 신호를 빼고 다시 판정한다. `customer_keys`에서 고객사를 지우고(더 못 올림), `signals/<고객사ID>/`를 지운 뒤 배치를 돌리면 남은 고객사만으로 다시 센다.
+`signal_id` 계산: 값의 앞뒤 공백과 사업자번호의 `-`를 지운 다섯 필드를 Python `json.dumps(신호, ensure_ascii=False, sort_keys=True)`로 적은 UTF-8 문자열의 sha256. `spec` 안의 키도 이름순이고, 구분자는 `, `와 `: `다.
+
+- **금지 필드가 하나라도 있으면 요청 전체를 400으로 거부한다**: `customer_name`, `customer_id`, `internal_item_name`, `item_code`, `quantity`, `unit_price`, `due_date`, `transaction_date`, `po_number`(중첩된 곳까지 본다). 표에 없는 필드도 거부한다. 거부한 요청은 아무것도 저장하지 않는다.
+- **한 번만 저장**: 신호마다 `signals/<고객사ID>/<받은 날 yyyy-mm-dd, KST>/<신호 ID>.json` 하나를 만든다. 같은 고객사가 같은 신호를 다른 날 다시 보내도 처음 것만 남는다(표식 `signals/_ids/<고객사ID>/<신호 ID>`를 S3 조건부 쓰기로 먼저 만든다). 응답 `{"accepted": n, "stored": 새로 저장한 수, "duplicates": 이미 있던 수, "id": "<요청 해시>"}`.
+- 받은 신호는 **1년** 뒤 지운다(고객사 감사 로그와 같음). Lambda(VPC 밖)는 `signals/` 접두사에만 쓸 수 있다.
+- **경로 전체**: 고객사 동기화 작업이 거래 이력에서 신호를 뽑고 관리자가 승인한 것만 → `POST /signals` → S3 `signals/` → 배치가 읽어 중앙 RDS에 누적·판정 → 통과한 것만 다음 묶음에 넣는다.
+- **승격**: 수집 배치가 `signals/`를 읽어 (공급사, 품목, 규격)마다 **서로 다른 고객사 수가 `SIGNAL_MIN_CUSTOMERS`(변수 `signal_min_customers`, 기본 3) 이상일 때만** 승격한다. 같은 고객사의 중복은 저장할 때 이미 없앴다. 배치는 `signals/_ids/`(표식)를 건너뛴다.
+- **동의 철회**: 그 고객사의 신호를 빼고 다시 판정한다. `customer_keys`에서 고객사를 지우고(더 못 올림), `signals/<고객사ID>/`와 `signals/_ids/<고객사ID>/`를 지운 뒤 배치를 돌리면 남은 고객사만으로 다시 센다.
 - 테이블과 승격 로직은 CENTRAL 앱 레포가 맡는다. 이 레포는 S3 접두사, 권한, 환경 변수만 만든다.
 
 #### 시험용 모의 고객사 키 (3곳 이상)
