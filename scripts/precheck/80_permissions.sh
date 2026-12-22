@@ -37,7 +37,9 @@ if [ -z "${START_TIME:-}" ]; then
   else
     first=$(grep -m1 -oE '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "${RESULTS_DIR}/apply-times.md" 2>/dev/null)
     [ -n "$first" ] || { echo "START_TIME을 지정한다(예: 2026-12-22T04:00:00Z)." >&2; exit 1; }
-    START_TIME=$(date -u -d "$first" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$first" '+%Y-%m-%dT%H:%M:%SZ')
+    # apply-times.md의 시각은 이 컴퓨터의 지역 시각(KST)이다. 지역 시각으로 읽고 UTC로 바꾼다(-u로 읽으면 9시간 미래가 되어 거부된다, 12/22)
+    epoch=$(date -d "$first" '+%s' 2>/dev/null || date -j -f '%Y-%m-%d %H:%M:%S' "$first" '+%s')
+    START_TIME=$(date -u -d "@${epoch}" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -r "$epoch" '+%Y-%m-%dT%H:%M:%SZ')
   fi
 fi
 log "주체 ${PRINCIPAL_ARN}, 시작 ${START_TIME}, 트레일 ${TRAIL}"
