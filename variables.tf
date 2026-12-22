@@ -135,6 +135,31 @@ variable "collector_schedule_enabled" {
   default     = true
 }
 
+# ---------- 중앙 Neo4j ----------
+variable "enable_central_neo4j" {
+  description = "중앙 Neo4j EC2(그래프 원본)를 만들지. 중앙 RDS가 정본이라 지워도 다시 채울 수 있다"
+  type        = bool
+  default     = true
+}
+
+variable "neo4j_instance_type" {
+  description = "arm64여야 한다(AMI가 arm64)"
+  type        = string
+  default     = "t4g.medium"
+}
+
+variable "neo4j_start_schedule" {
+  description = "Neo4j를 켜는 시각(서울 시간). 배치(collector_schedule) 30분 전으로 맞춘다"
+  type        = string
+  default     = "cron(30 2 * * ? *)"
+}
+
+variable "neo4j_stop_schedule" {
+  description = "Neo4j를 끄는 시각(서울 시간). 배치가 더 오래 걸리면 늦춘다. 1시간에 약 0.04 USD"
+  type        = string
+  default     = "cron(30 5 * * ? *)"
+}
+
 # ---------- 비용 ----------
 variable "budget_limit_usd" {
   description = "월 예산(USD). 환경마다 envs/<환경>.tfvars에서 정한다: 운영(prod) 30, 사전 점검(precheck) 20"
