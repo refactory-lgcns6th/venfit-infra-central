@@ -105,7 +105,7 @@ resource "aws_ecs_task_definition" "collector" {
         { name = "RAW_BUCKET", value = aws_s3_bucket.this["raw"].bucket },
         { name = "BUNDLE_BUCKET", value = aws_s3_bucket.this["bundle"].bucket },
         { name = "SIGNING_KEY_ID", value = aws_kms_key.bundle_signing.arn },
-        # 신호: bundle 버킷 signals/<고객사ID>/ 를 읽고, 서로 다른 고객사 수가 이 값 이상일 때만 승격한다
+        # 신호: bundle 버킷 signals/<고객사ID>/<받은 날>/<신호 ID>.json 을 읽고(signals/_ids/ 는 표식이라 건너뛴다), 서로 다른 고객사 수가 이 값 이상일 때만 승격한다
         { name = "SIGNALS_PREFIX", value = "signals/" },
         { name = "SIGNAL_MIN_CUSTOMERS", value = tostring(var.signal_min_customers) },
         # LLM(bedrock.tf): Global 추론 프로필 ID와 하루 호출 상한(두 모델 합계). SCHEMA_MODEL_ID는 스펙 종류마다 한 번, 스키마를 만들 때만

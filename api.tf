@@ -1,7 +1,7 @@
 # 배포 API: 고객사 동기화 작업(mirror)이 부른다.
 #   GET  /manifest : 고객사 키 확인 -> 짧게 유효한 S3 서명 URL. 묶음 파일 자체는 S3에서 받는다.
 #   POST /signals  : 관리자가 승인한 신호(사업자번호, 표준 품목 개념, 규격, 근거 유형, 기준 월)만 받아
-#                    bundle 버킷 signals/<고객사ID>/ 에 쓴다(내용 해시로 멱등). 쓰기 권한은 이 접두사뿐이다.
+#                    bundle 버킷 signals/<고객사ID>/<받은 날>/ 에 쓴다(같은 신호 ID는 한 번만). 쓰기 권한은 이 접두사뿐이다.
 # VPC 밖에 둔다(S3 서명만 하면 되므로 NAT 필요 없음).
 # 실제 코드는 CENTRAL 앱 레포의 api/에 두고, 그 CI가 함수 코드를 갱신한다.
 # 여기 lambda/ 폴더의 코드는 처음 만들 때 넣는 자리 채움용이다.
@@ -71,7 +71,7 @@ resource "aws_lambda_function" "distribution_api" {
   runtime       = "python3.12"
   handler       = "handler.handler"
   architectures = ["arm64"]
-  timeout       = 10
+  timeout       = 30 # 신호 500개를 하나씩 저장한다(16개씩 동시에)
   memory_size   = 256
 
   filename         = data.archive_file.distribution_api.output_path
