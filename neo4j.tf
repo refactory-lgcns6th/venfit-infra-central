@@ -1,6 +1,6 @@
 # 중앙 Neo4j(작업 지시 v10): 부품 스펙 그래프의 원본. EC2 1대를 배치 시간에만 켠다.
 #   정본은 중앙 RDS다. 배치가 LLM 결과를 RDS에 저장한 뒤 RDS를 읽어 여기에 쓴다. 이 서버는 RDS만으로 다시 만들 수 있다.
-#   고객사로는 연결하지 않는다. 배치가 덤프·변경분을 묶음(bundle 버킷 graph/)에 넣고, 고객사가 배포 API로 받아 간다.
+#   고객사로는 연결하지 않는다. 변경분은 배치가, 기준 덤프는 첫 설치 때 사람이 이 서버에서 묶음(bundle 버킷 graph/)에 넣고, 고객사가 배포 API로 받아 간다.
 #
 # 네트워크: 비공개 서브넷, 공인 IP 없음. NAT와 인터페이스 엔드포인트도 두지 않는다(월 30 USD 예산).
 #   밖으로 나가는 길은 IPv6 나가기 전용 게이트웨이(egress-only internet gateway, 시간 요금 없음) 하나다. 밖에서 들어올 수 없다.
@@ -68,7 +68,7 @@ resource "aws_security_group" "neo4j" {
   }
 }
 
-# ---------- 역할: SSM 접속 + 자기 비밀 값 읽기 ----------
+# ---------- 역할: SSM 접속 + 자기 비밀 값 읽기 + 기준 덤프 올리기 ----------
 data "aws_iam_policy_document" "ec2_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -103,6 +103,21 @@ resource "aws_iam_role_policy" "neo4j" {
   name   = "read-neo4j-auth"
   role   = aws_iam_role.neo4j[0].id
   policy = data.aws_iam_policy_document.neo4j.json
+}
+
+# 고객사 첫 설치 때 이 서버에서 뜬 기준 덤프만 올린다(README "기준 덤프"). 읽기·지우기·다른 파일 쓰기는 주지 않는다
+data "aws_iam_policy_document" "neo4j_dump" {
+  statement {
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.this["bundle"].arn}/graph/base-v*.dump"]
+  }
+}
+
+resource "aws_iam_role_policy" "neo4j_dump" {
+  count  = local.neo4j_count
+  name   = "upload-base-dump"
+  role   = aws_iam_role.neo4j[0].id
+  policy = data.aws_iam_policy_document.neo4j_dump.json
 }
 
 resource "aws_iam_instance_profile" "neo4j" {
