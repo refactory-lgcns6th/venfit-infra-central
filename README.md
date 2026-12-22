@@ -113,11 +113,11 @@ aws secretsmanager put-secret-value --secret-id venfit-central/customer-keys \
 
 ### 그래프 묶음 (`graph/`, `schema/`, 작업 지시 v10)
 
-고객사 Neo4j 읽기 전용 사본에 넣을 파일이다. 수집 배치가 만든다(앱 코드는 이 레포 밖).
+고객사 Neo4j 읽기 전용 사본에 넣을 파일이다. 변경분은 수집 배치가 만들고(앱 코드는 이 레포 밖), 기준 덤프는 첫 설치 때 사람이 뜬다(아래).
 
 | 파일 | 내용 |
 |---|---|
-| `graph/base-vN.dump` | 기준 덤프(`neo4j-admin database dump neo4j`). 첫 설치, 변경분이 10개를 넘을 때, 주 1회 |
+| `graph/base-vN.dump` | 기준 덤프(`neo4j-admin database dump neo4j`). 고객사 첫 설치 때 한 번 |
 | `graph/delta-vN.cypher` | v(N-1) → vN 변경분. 한 줄에 한 문장 |
 | `graph/manifest.json` | 이전·새·기준 버전, 변경분 목록, 해시, 라벨·관계 종류, 노드·관계 수 |
 | `schema/<스펙 종류>.json` | 스펙별 스키마 |
@@ -130,9 +130,22 @@ aws secretsmanager put-secret-value --secret-id venfit-central/customer-keys \
 1. 서로 다른 스펙 값만 한 번씩 LLM으로 분해한다. 기본은 `SPEC_MODEL_ID`(Haiku 5.5), 스키마 생성(스펙 종류마다 한 번)만 `SCHEMA_MODEL_ID`(Sonnet 5.5). 하루 호출은 합쳐서 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다. Global 추론이라 해외 리전에서 처리될 수 있다.
 2. LLM 결과를 먼저 **중앙 RDS**에 저장한다(정본).
 3. RDS를 읽어 Cypher(`MERGE`·`SET`·`DETACH DELETE`)를 조립하고 중앙 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`)에 쓴다.
-4. 변경분 또는 새 기준 덤프 → `graph/manifest.json` → 서명한 `manifest.json` 순서로 올린다.
+4. 변경분 → `graph/manifest.json` → 서명한 `manifest.json` 순서로 올린다.
 
-**정해야 할 것(데이터팀)**: Community 덤프는 DB를 멈추고 그 서버 디스크에서 떠야 한다. 배치(Fargate)가 bolt로 원격에서 뜰 수는 없다. 두 가지 가운데 하나를 고르면 필요한 권한을 더한다. (가) 배치 컨테이너 안에 같은 버전 Neo4j를 잠깐 띄워 RDS로 채운 뒤 덤프한다(권한 추가 없음). (나) SSM 명령으로 중앙 EC2에서 덤프해 S3에 올린다(배치 역할에 `ssm:SendCommand`, EC2 역할에 `graph/` 쓰기가 더 필요).
+**기준 덤프는 고객사에 처음 설치할 때 한 번만 만든다**(사용자 결정 2026-12-22). 그 시점의 중앙 그래프를 담는다. 고객사는 데이터를 디스크에 남기고, 그 뒤로는 새 변경분만 받는다. 그래서 배치는 변경분만 만들고, 덤프는 사람이 뜬다.
+
+Community 덤프는 DB를 멈추고 그 서버 디스크에서 떠야 한다. 배치가 돌지 않을 때 SSM으로 중앙 EC2에 들어가 뜬다(N은 지금 그래프 버전, `<이미지>`는 `neo4j.tf`의 `neo4j_image`).
+
+```
+sudo docker stop neo4j
+sudo mkdir -p /var/lib/venfit-neo4j/dump && sudo chown 7474:7474 /var/lib/venfit-neo4j/dump
+sudo docker run --rm --user 7474:7474 -v /var/lib/venfit-neo4j/data:/data -v /var/lib/venfit-neo4j/dump:/dump <이미지> neo4j-admin database dump neo4j --to-path=/dump
+sudo mv /var/lib/venfit-neo4j/dump/neo4j.dump /var/lib/venfit-neo4j/dump/base-vN.dump
+sudo docker start neo4j
+```
+
+- **아직 없는 것**: 이 EC2의 역할에는 S3 쓰기 권한이 없다. 뜬 덤프를 묶음 버킷에 올리려면 `graph/base-v*.dump` 쓰기를 더해야 한다. 첫 설치 전에 정한다.
+- 나중에 기준 덤프를 새로 내면(변경분이 아주 많이 쌓였을 때 등) 고객사 파드가 알아서 처음부터 다시 넣는다.
 
 ## 중앙 Neo4j (`neo4j.tf`, 작업 지시 v10)
 
