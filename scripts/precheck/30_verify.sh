@@ -4,6 +4,7 @@
 #   1. 배치 1회 실행: 수집 배치 작업 정의의 역할·네트워크·환경 변수로 사전 점검 작업을 한 번 돌린다
 #      (수집 이미지는 아직 없어 공개 이미지 두 개로: precheck/task/, scripts/precheck/task_def.py)
 #   2. 중앙 DB 연결: 배치 안에서 psql로 접속
+#      중앙 Neo4j(EC2)를 먼저 켜고, 배치 보안 그룹에서 7687 접속(쓰기·읽기·지우기)을 본 뒤 끈다
 #   3. KMS 서명: 배치 역할로 manifest 서명 → bundle 버킷
 #   4. 배포 API: 키 없으면 401, 시험 고객사 키로 GET /manifest 200, 금지 필드 신호 400, 정상 신호 202 + signals/ 에 저장
 #   5. S3 서명 URL: 받은 URL로 manifest 200, 유효 시간 300초, 서명을 바꾸면 403
@@ -23,6 +24,7 @@ set +e
 
 DB_IMAGE="public.ecr.aws/docker/library/postgres:16.16-alpine"
 SIGN_IMAGE="public.ecr.aws/aws-cli/aws-cli:2.44.2"
+NEO_IMAGE=$(sed -n 's/^  neo4j_image = "\(.*\)"$/\1/p' "${REPO_ROOT}/neo4j.tf")
 FAMILY="${NAME_PREFIX}-precheck"
 CUSTOMER_ID="${PRECHECK_CUSTOMER_ID:-precheck-customer-a}"
 W="${RESULTS_DIR}/work"
@@ -36,22 +38,29 @@ BUNDLE=$(tf_out bundle_bucket)
 API=$(tf_out distribution_api_url)
 API="${API%/}"
 KEY_ARN=$(tf_out bundle_signing_key_arn)
+NEO_ID=$(tf_out neo4j_instance_id)
 SUBNETS=$(tf_out_key collector_run_network subnets)
 SGS=$(tf_out_key collector_run_network security_groups)
 
 # ---------- 1~3. 배치 1회 실행(DB 접속 + KMS 서명) ----------
-log "1~3. 사전 점검 배치 1회 실행"
+log "1~3. 사전 점검 배치 1회 실행(중앙 Neo4j를 켠 뒤)"
+# 중앙 Neo4j: 켜기 → 배치 보안 그룹에서 7687 접속 → 끄기(아래). enable_central_neo4j = false면 건너뛴다
+if [ -n "$NEO_ID" ] && [ "$NEO_ID" != "null" ]; then
+  run aws ec2 start-instances --instance-ids "$NEO_ID" --query 'StartingInstances[0].CurrentState.Name' --output text
+  run aws ec2 wait instance-running --instance-ids "$NEO_ID"
+fi
 if [ "$DRY_RUN" -eq 1 ]; then
   run aws ecs describe-task-definition --task-definition "$TD_FAMILY"
-  echo "[dry-run] task_def.py ${FAMILY} ${DB_IMAGE} ${SIGN_IMAGE} precheck/task/db-check.sh precheck/task/sign-manifest.sh"
+  echo "[dry-run] task_def.py ${FAMILY} ${DB_IMAGE} ${SIGN_IMAGE} precheck/task/db-check.sh precheck/task/sign-manifest.sh ${NEO_IMAGE} precheck/task/neo4j-check.sh"
   run aws ecs register-task-definition --cli-input-json "file://${W}/precheck-task.json"
   run aws ecs run-task --cluster "$CLUSTER" --task-definition "$FAMILY" --launch-type FARGATE --network-configuration "awsvpcConfiguration={subnets=[...],securityGroups=[...],assignPublicIp=ENABLED}"
   run aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "<TASK_ARN>"
-  dry_skip "배치 1회 실행"; dry_skip "중앙 DB 연결"; dry_skip "KMS 서명(배치 역할)"
+  dry_skip "배치 1회 실행"; dry_skip "중앙 DB 연결"; dry_skip "KMS 서명(배치 역할)"; dry_skip "중앙 Neo4j 접속(배치 SG)"
 else
   aws ecs describe-task-definition --task-definition "$TD_FAMILY" \
     | "$PY" "${REPO_ROOT}/scripts/precheck/task_def.py" "$FAMILY" "$DB_IMAGE" "$SIGN_IMAGE" \
-        "${REPO_ROOT}/precheck/task/db-check.sh" "${REPO_ROOT}/precheck/task/sign-manifest.sh" > "${W}/precheck-task.json"
+        "${REPO_ROOT}/precheck/task/db-check.sh" "${REPO_ROOT}/precheck/task/sign-manifest.sh" \
+        "$NEO_IMAGE" "${REPO_ROOT}/precheck/task/neo4j-check.sh" > "${W}/precheck-task.json"
   # Windows(Git Bash)의 aws.exe는 /c/... 경로를 못 읽는다(12/20). cygpath가 있으면 C:/... 꼴로 바꾼다
   td_json="${W}/precheck-task.json"
   if command -v cygpath >/dev/null 2>&1; then td_json=$(cygpath -m "$td_json"); fi
@@ -71,12 +80,24 @@ else
   # 로그 그룹 이름이 /로 시작해 Git Bash가 C:/Program Files/Git/...로 바꾸지 않게 한다(12/20)
   dblog=$(MSYS_NO_PATHCONV=1 aws logs get-log-events --log-group-name "$group" --log-stream-name "precheck-db/db-check/${tid}" --query 'events[].message' --output text 2>/dev/null)
   signlog=$(MSYS_NO_PATHCONV=1 aws logs get-log-events --log-group-name "$group" --log-stream-name "precheck-sign/sign/${tid}" --query 'events[].message' --output text 2>/dev/null)
-  printf '%s\n---\n%s\n' "$dblog" "$signlog" >> "${RESULTS_DIR}/batch.txt"
+  neolog=$(MSYS_NO_PATHCONV=1 aws logs get-log-events --log-group-name "$group" --log-stream-name "precheck-neo4j/neo4j-check/${tid}" --query 'events[].message' --output text 2>/dev/null)
+  printf '%s\n---\n%s\n---\n%s\n' "$dblog" "$signlog" "$neolog" >> "${RESULTS_DIR}/batch.txt"
   if grep -q "^sign 0" <<< "$stopped"; then result "배치 1회 실행" PASS "$(( $(date +%s) - t0 ))초, 작업 ${tid}"
   else result "배치 1회 실행" FAIL "${RESULTS_DIR}/batch.txt (이미지 받기, 실행 역할, 서브넷 공인 IP)"; fi
   case "$dblog" in *DB_OK*) result "중앙 DB 연결" PASS "배치 SG -> RDS 5432, 관리 비밀 값" ;; *) result "중앙 DB 연결" FAIL "${RESULTS_DIR}/batch.txt (DB 보안 그룹, 비밀 값)" ;; esac
   case "$signlog" in *SIGN_OK*) result "KMS 서명(배치 역할)" PASS "manifest.json -> s3://${BUNDLE}" ;; *) result "KMS 서명(배치 역할)" FAIL "${RESULTS_DIR}/batch.txt (키 정책 CollectorSignOnly, S3 쓰기)" ;; esac
+  if [ -n "$NEO_ID" ] && [ "$NEO_ID" != "null" ]; then
+    case "$neolog" in *NEO4J_OK*) result "중앙 Neo4j 접속(배치 SG)" PASS "켜기 → 7687 쓰기·읽기·지우기" ;; *) result "중앙 Neo4j 접속(배치 SG)" FAIL "${RESULTS_DIR}/batch.txt (첫 부팅 기록은 SSM으로 접속해 /var/log/cloud-init-output.log)" ;; esac
+  fi
   aws ecs deregister-task-definition --task-definition "$TD_ARN" >/dev/null
+fi
+if [ -n "$NEO_ID" ] && [ "$NEO_ID" != "null" ]; then
+  run aws ec2 stop-instances --instance-ids "$NEO_ID" --query 'StoppingInstances[0].CurrentState.Name' --output text
+  run aws ec2 wait instance-stopped --instance-ids "$NEO_ID"
+  if ! dry_skip "중앙 Neo4j 끄기"; then
+    st=$(aws ec2 describe-instances --instance-ids "$NEO_ID" --query 'Reservations[0].Instances[0].State.Name' --output text)
+    if [ "$st" = "stopped" ]; then result "중앙 Neo4j 끄기" PASS "$st"; else result "중앙 Neo4j 끄기" FAIL "$st"; fi
+  fi
 fi
 
 # ---------- 4. 배포 API ----------
