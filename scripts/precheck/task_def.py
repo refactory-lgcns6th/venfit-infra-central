@@ -85,7 +85,7 @@ def main():
         out["containerDefinitions"][-1]["dependsOn"].append({"containerName": "neo4j-check", "condition": "COMPLETE"})
     if not db_secrets:
         print("경고: DB_CREDENTIALS 비밀 값이 없다(enable_central_db = false?)", file=sys.stderr)
-    json.dump(out, sys.stdout, ensure_ascii=False)
+    json.dump(out, sys.stdout)
 
 
 if __name__ == "__main__":

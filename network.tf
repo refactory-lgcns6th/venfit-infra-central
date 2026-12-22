@@ -21,6 +21,11 @@ module "vpc" {
   create_egress_only_igw                         = true
   private_subnet_ipv6_prefixes                   = [20]
   private_subnet_assign_ipv6_address_on_creation = true
+  # 모듈은 enable_ipv6면 모든 서브넷에 아래 둘을 켠다(기본값 true). IPv6 주소가 없는 서브넷에서는 AWS가 거부한다(12/22 사전 점검)
+  public_subnet_enable_dns64                                     = false
+  public_subnet_enable_resource_name_dns_aaaa_record_on_launch   = false
+  database_subnet_enable_dns64                                   = false
+  database_subnet_enable_resource_name_dns_aaaa_record_on_launch = false
 
   create_database_subnet_group       = true
   create_database_subnet_route_table = true
