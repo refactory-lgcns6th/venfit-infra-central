@@ -144,7 +144,16 @@ sudo mv /var/lib/venfit-neo4j/dump/neo4j.dump /var/lib/venfit-neo4j/dump/base-vN
 sudo docker start neo4j
 ```
 
-- **아직 없는 것**: 이 EC2의 역할에는 S3 쓰기 권한이 없다. 뜬 덤프를 묶음 버킷에 올리려면 `graph/base-v*.dump` 쓰기를 더해야 한다. 첫 설치 전에 정한다.
+이어서 묶음 버킷에 올린다(`<버킷>`은 `terraform output -raw bundle_bucket`). 마지막 줄의 sha256은 `graph/manifest.json`에 적는다.
+
+```
+sudo env AWS_USE_DUALSTACK_ENDPOINT=true aws s3api put-object --region ap-northeast-2 --bucket <버킷> --key graph/base-vN.dump --body /var/lib/venfit-neo4j/dump/base-vN.dump --if-none-match '*'
+sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
+```
+
+- `AWS_USE_DUALSTACK_ENDPOINT=true`를 빼면 안 된다. 이 서버는 IPv6로만 나가는데 S3 기본 주소는 IPv4뿐이다.
+- `--if-none-match '*'`는 같은 이름이 이미 있으면 412로 거부한다(이미 낸 덤프를 덮지 않는다).
+- 서버 역할은 `graph/base-v*.dump` 쓰기만 할 수 있다. 읽기·목록·지우기는 안 된다. 한 번에 올리는 방식이라 5GB까지다.
 - 나중에 기준 덤프를 새로 내면(변경분이 아주 많이 쌓였을 때 등) 고객사 파드가 알아서 처음부터 다시 넣는다.
 
 ## 중앙 Neo4j (`neo4j.tf`, 작업 지시 v10)
