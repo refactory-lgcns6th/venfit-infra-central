@@ -34,7 +34,7 @@ resource "aws_db_instance" "central" {
   final_snapshot_identifier = var.db_skip_final_snapshot ? null : "${local.name}-db-final"
   copy_tags_to_snapshot     = true
 
-  auto_minor_version_upgrade   = true
+  auto_minor_version_upgrade   = false # 버전은 db_engine_version으로만 바꾼다
   performance_insights_enabled = false
 }
 

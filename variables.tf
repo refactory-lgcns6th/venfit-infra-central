@@ -45,8 +45,9 @@ variable "db_allocated_storage" {
 }
 
 variable "db_engine_version" {
-  type    = string
-  default = "16"
+  description = "세부 버전까지 적는다. 노트북 환경(venfit-central compose.yaml), 고객사 Aurora와 같은 값"
+  type        = string
+  default     = "16.16"
 }
 
 variable "db_deletion_protection" {
