@@ -120,13 +120,35 @@ variable "spec_model_id" {
 }
 
 variable "schema_model_id" {
-  description = "스키마 생성(스펙 종류마다 한 번)에만 쓰는 Bedrock 모델 ID(작업 지시 v10). Global 추론 프로필 global.<ID>로만 부른다"
+  description = "스키마 생성(스펙 종류마다 한 번)에 쓰는 Bedrock 모델 ID. 스펙 분해와 같은 Haiku 5.5(팀 결정 2026-12-23). Global 추론 프로필 global.<ID>로만 부른다"
   type        = string
-  default     = "anthropic.claude-sonnet-5-5"
+  default     = "anthropic.claude-haiku-5-5"
+}
+
+variable "fallback_model_id" {
+  description = "Haiku 5.5가 장애일 때 배치가 쓰는 대체 LLM(팀 결정 2026-12-23, 고객사와 같음). Global 추론 프로필 global.<ID>로만 부른다. OpenAI API가 아니라 Bedrock이다"
+  type        = string
+  default     = "openai.gpt-6-luna"
+}
+
+variable "embedding_model_id" {
+  description = "정의(카테고리·스펙·값)를 벡터로 바꾸는 Bedrock 모델 ID. 서울 리전 안에서 바로 부른다(global 프로필 없음). 고객사(venfit-infra-customer bedrock_embedding_model_id)와 같아야 한다"
+  type        = string
+  default     = "amazon.titan-embed-text-v2:0"
+}
+
+variable "embedding_dimensions" {
+  description = "벡터 차원. 고객사와 ERD도 1024다. 바꾸면 벡터를 모두 다시 만들어야 한다"
+  type        = number
+  default     = 1024
+  validation {
+    condition     = contains([256, 512, 1024], var.embedding_dimensions)
+    error_message = "Titan Text Embeddings V2는 256, 512, 1024만 된다."
+  }
 }
 
 variable "spec_llm_daily_call_limit" {
-  description = "배치가 하루에 부를 수 있는 LLM 호출 상한(스펙 분해와 스키마 생성 합계. 환경 변수 SPEC_LLM_DAILY_CALL_LIMIT, 앱이 지킨다). 서로 다른 스펙 값만 한 번씩 분해하므로 첫날 뒤에는 새 값만 부른다. 500회 × 약 1천 토큰이면 하루 0.1 USD 안팎(Haiku 5.5)"
+  description = "배치가 하루에 부를 수 있는 Bedrock 호출 상한(스펙 분해, 스키마 생성, 대체 모델, 정의 임베딩 합계. 환경 변수 SPEC_LLM_DAILY_CALL_LIMIT, 앱이 지킨다). 서로 다른 스펙 값만 한 번씩 분해하므로 첫날 뒤에는 새 값만 부른다. 500회 × 약 1천 토큰이면 하루 0.1 USD 안팎(Haiku 5.5)"
   type        = number
   default     = 500
   validation {
