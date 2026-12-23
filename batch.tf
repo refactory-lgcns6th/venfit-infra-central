@@ -108,9 +108,14 @@ resource "aws_ecs_task_definition" "collector" {
         # 신호: bundle 버킷 signals/<고객사ID>/<받은 날>/<신호 ID>.json 을 읽고(signals/_ids/ 는 표식이라 건너뛴다), 서로 다른 고객사 수가 이 값 이상일 때만 승격한다
         { name = "SIGNALS_PREFIX", value = "signals/" },
         { name = "SIGNAL_MIN_CUSTOMERS", value = tostring(var.signal_min_customers) },
-        # LLM(bedrock.tf): Global 추론 프로필 ID와 하루 호출 상한(두 모델 합계). SCHEMA_MODEL_ID는 스펙 종류마다 한 번, 스키마를 만들 때만
+        # LLM(bedrock.tf): Global 추론 프로필 ID와 하루 호출 상한(임베딩까지 합계). SCHEMA_MODEL_ID는 스펙 종류마다 한 번, 스키마를 만들 때만
         { name = "SPEC_MODEL_ID", value = "global.${var.spec_model_id}" },
         { name = "SCHEMA_MODEL_ID", value = "global.${var.schema_model_id}" },
+        # Haiku 5.5가 장애일 때만 쓰는 대체 모델
+        { name = "FALLBACK_MODEL_ID", value = "global.${var.fallback_model_id}" },
+        # 정의 임베딩: 서울 리전 안 모델 ID 그대로(global. 없음). 요청에 dimensions를 넣는다
+        { name = "EMBEDDING_MODEL_ID", value = var.embedding_model_id },
+        { name = "EMBEDDING_DIMENSIONS", value = tostring(var.embedding_dimensions) },
         { name = "SPEC_LLM_DAILY_CALL_LIMIT", value = tostring(var.spec_llm_daily_call_limit) },
         # 그래프 묶음(기준 덤프·변경분·graph/manifest.json)과 스펙별 스키마 JSON. bundle 버킷, 같은 KMS 서명 범위(manifest)
         { name = "GRAPH_PREFIX", value = "graph/" },

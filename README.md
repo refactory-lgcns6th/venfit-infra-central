@@ -14,7 +14,7 @@
 | `batch.tf` | ECS Fargate 작업 + EventBridge Scheduler(매일 03:00 KST) | 같은 작업으로 `migrate`도 실행 |
 | `api.tf` | 배포 API(Lambda 함수 URL) | 고객사 키 확인 → S3 서명 URL, 신호 받기. VPC 밖 |
 | `secrets.tf` | 공공 API 키, 고객사 키 자리 | 값은 코드에 넣지 않음 |
-| `bedrock.tf` | 배치의 Bedrock 호출 권한(Global 추론 프로필만: 스펙 분해 Claude Haiku 5.5, 스키마 생성 Claude Sonnet 5.5) | 하루 호출 상한 `spec_llm_daily_call_limit`(기본 500). 중앙 계정에서도 모델 사용 신청 필요 |
+| `bedrock.tf` | 배치의 Bedrock 호출 권한(스펙 분해·스키마 생성 Claude Haiku 5.5와 대체 모델 GPT-6 Luna는 Global 추론 프로필만, 정의 임베딩 Titan Text Embeddings V2 1024차원은 서울 리전 안) | 하루 호출 상한 `spec_llm_daily_call_limit`(기본 500). 중앙 계정에서도 모델 사용 신청 필요 |
 | `neo4j.tf` | 중앙 Neo4j(부품 스펙 그래프 원본): EC2 t4g.medium 1대, 시작·중지 스케줄, 주 1회 스냅샷 2개 | 매일 02:30~05:30만 켬. 비공개 서브넷, 공인 IP 없음, 접속은 SSM만. `enable_central_neo4j`로 끌 수 있음 |
 | `kms.tf` | 배포 묶음 서명 키 (KMS 비대칭, ECC_NIST_P256) | 배치는 서명만, 배포 API는 공개키 읽기만 |
 | `budget.tf` | 월 예산 경보(prod 30, precheck 20 USD. 실제 50·80·100% + 예측 100%) | `budget_limit_usd`, `budget_alert_thresholds` |
@@ -127,7 +127,7 @@ aws secretsmanager put-secret-value --secret-id venfit-central/customer-keys \
 - 이미 낸 덤프·변경분은 같은 이름으로 덮지 않는다. 고객사가 받는 중일 수 있다.
 
 배치가 하는 순서
-1. 서로 다른 스펙 값만 한 번씩 LLM으로 분해한다. 기본은 `SPEC_MODEL_ID`(Haiku 5.5), 스키마 생성(스펙 종류마다 한 번)만 `SCHEMA_MODEL_ID`(Sonnet 5.5). 하루 호출은 합쳐서 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다. Global 추론이라 해외 리전에서 처리될 수 있다.
+1. 서로 다른 스펙 값만 한 번씩 LLM으로 분해한다. `SPEC_MODEL_ID`와 스키마 생성(스펙 종류마다 한 번)용 `SCHEMA_MODEL_ID` 모두 Haiku 5.5다. Haiku가 장애일 때만 `FALLBACK_MODEL_ID`(GPT-6 Luna, Bedrock)를 쓴다. 정의 임베딩은 `EMBEDDING_MODEL_ID`(Titan V2)를 `EMBEDDING_DIMENSIONS`(1024)로 부르고, 고객사와 같아야 한다. 하루 호출은 임베딩까지 합쳐서 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다. Global 추론이라 해외 리전에서 처리될 수 있다.
 2. LLM 결과를 먼저 **중앙 RDS**에 저장한다(정본).
 3. RDS를 읽어 Cypher(`MERGE`·`SET`·`DETACH DELETE`)를 조립하고 중앙 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`)에 쓴다.
 4. 변경분 → `graph/manifest.json` → 서명한 `manifest.json` 순서로 올린다.
@@ -233,7 +233,7 @@ terraform validate
 
 ## 예상 비용 (서울, 50일)
 
-약 $45~55. RDS t4g.micro 약 $30, 저장소 약 $5, 공인 IP 약 $6, Fargate·S3·Lambda 약 $10 이하. 스펙 분해 Bedrock(Haiku 5.5)은 하루 상한 500회 기준 월 $3 안팎(대부분은 첫 실행 때만 분해). Sonnet 5.5는 스펙 종류마다 한 번이라 적다.
+약 $45~55. RDS t4g.micro 약 $30, 저장소 약 $5, 공인 IP 약 $6, Fargate·S3·Lambda 약 $10 이하. 스펙 분해 Bedrock(Haiku 5.5)은 하루 상한 500회 기준 월 $3 안팎(대부분은 첫 실행 때만 분해). 스키마 생성은 스펙 종류마다 한 번이라 적다.
 중앙 Neo4j는 월 약 $7~8(하루 3시간 EC2 $3.9, 디스크 30GB $2.7, 스냅샷 $1 이하).
 **합치면 한 달 약 $35~40으로 월 예산 알림($30)을 넘을 수 있다.** 알림 금액은 그대로 둔다(작업 지시 v10).
 NAT와 인터페이스 엔드포인트를 두지 않아 고정비를 줄였다.
