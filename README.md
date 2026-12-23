@@ -183,9 +183,10 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
    terraform apply -var aws_profile=venfit-central
    ```
    출력값 `state_bucket`, `plan_role_arn`, `apply_role_arn`, `app_deploy_role_arn`을 적어 둔다.
-4. GitHub 레포 설정 → Variables
-   - 레포 변수: `AWS_REGION=ap-northeast-2`, `TF_STATE_BUCKET=<state_bucket>`, `AWS_PLAN_ROLE_ARN=<plan_role_arn>`, `BUDGET_EMAILS=["메일"]`
-   - Environment `central` 변수: `AWS_APPLY_ROLE_ARN=<apply_role_arn>`
+4. GitHub 레포 설정 → Secrets and variables → Actions. 이 레포는 공개라 로그를 누구나 볼 수 있다. 메일과 계정 번호가 들어 있는 값은 Variable이 아니라 Secret에 넣는다.
+   - 레포 Secret: `TF_STATE_BUCKET=<state_bucket>`, `AWS_PLAN_ROLE_ARN=<plan_role_arn>`, `BUDGET_EMAILS=["메일"]`
+   - Environment `central` Secret: `AWS_APPLY_ROLE_ARN=<apply_role_arn>`
+   - 레포 변수: `AWS_REGION=ap-northeast-2`, `AWS_CONNECTED=true`(plan·apply를 켜는 값. Secret을 모두 넣은 뒤 마지막에 넣는다)
    - **`venfit-central` 레포**의 Secret: `AWS_DEPLOY_ROLE_ARN=<app_deploy_role_arn>`(공개 로그에 계정 번호가 찍히지 않게 Variable이 아니라 Secret)
 5. 본체:
    ```
@@ -206,7 +207,7 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
 
 ## 계정 연결 전에도 되는 것
 
-PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.77.0, `security` 작업, HIGH·CRITICAL)가 돈다(AWS 접속 없음). 받아 들이기로 한 보안 항목은 `.trivyignore`에 이유와 함께 적는다. plan·apply 작업은 위 변수가 비어 있으면 건너뛴다.
+PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.77.0, `security` 작업, HIGH·CRITICAL)가 돈다(AWS 접속 없음). 받아 들이기로 한 보안 항목은 `.trivyignore`에 이유와 함께 적는다. plan·apply 작업은 레포 변수 `AWS_CONNECTED`가 `true`가 아니면 건너뛴다.
 
 ```
 terraform init -backend=false
