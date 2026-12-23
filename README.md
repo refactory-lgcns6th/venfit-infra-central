@@ -8,7 +8,7 @@
 | 파일 | 자원 | 비고 |
 |---|---|---|
 | `network.tf` | VPC, 퍼블릭 서브넷(수집 배치), 프라이빗 서브넷(DB), 보안 그룹 | NAT 없음 |
-| `rds.tf` | PostgreSQL 16, db.t4g.micro, 단일 AZ | `enable_central_db`(기본 true)로 끌 수 있음. 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
+| `rds.tf` | PostgreSQL 16.16, db.t4g.micro, 단일 AZ | `enable_central_db`(기본 true)로 끌 수 있음. 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
 | `s3.tf` | `raw`(크롤링·공공데이터 원문), `bundle`(Parquet 배포 묶음, `signals/<고객사ID>/` 신호) | 퍼블릭 차단, 암호화, 직전본 30일, 신호 1년 |
 | `ecr.tf` | 수집 배치 이미지 저장소 | 최근 10개만 보관 |
 | `batch.tf` | ECS Fargate 작업 + EventBridge Scheduler(매일 03:00 KST) | 같은 작업으로 `migrate`도 실행 |
