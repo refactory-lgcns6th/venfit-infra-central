@@ -93,6 +93,6 @@ resource "aws_iam_role_policy" "app_deploy" {
 }
 
 output "app_deploy_role_arn" {
-  description = "venfit-central 레포 변수 AWS_DEPLOY_ROLE_ARN 에 넣는다"
+  description = "venfit-central 레포 Secret AWS_DEPLOY_ROLE_ARN 에 넣는다"
   value       = one(aws_iam_role.app_deploy[*].arn)
 }

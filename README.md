@@ -186,7 +186,7 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
 4. GitHub 레포 설정 → Variables
    - 레포 변수: `AWS_REGION=ap-northeast-2`, `TF_STATE_BUCKET=<state_bucket>`, `AWS_PLAN_ROLE_ARN=<plan_role_arn>`, `BUDGET_EMAILS=["메일"]`
    - Environment `central` 변수: `AWS_APPLY_ROLE_ARN=<apply_role_arn>`
-   - **`venfit-central` 레포** 변수: `AWS_REGION=ap-northeast-2`, `AWS_DEPLOY_ROLE_ARN=<app_deploy_role_arn>`
+   - **`venfit-central` 레포**의 Secret: `AWS_DEPLOY_ROLE_ARN=<app_deploy_role_arn>`(공개 로그에 계정 번호가 찍히지 않게 Variable이 아니라 Secret)
 5. 본체:
    ```
    cp backend.hcl.example backend.hcl        # 버킷 이름 채움
