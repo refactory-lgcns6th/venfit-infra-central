@@ -207,9 +207,10 @@ variable "budget_alert_thresholds" {
 }
 
 variable "budget_emails" {
-  description = "예산 경보를 받을 메일"
+  description = "예산 경보를 받을 메일(공개 로그에 나오지 않게 sensitive)"
   type        = list(string)
   default     = []
+  sensitive   = true
 }
 
 variable "log_retention_days" {
