@@ -1,4 +1,5 @@
 # 수집 배치 이미지(collector, glossary, bundle, migrate 명령을 한 이미지에)
+# venfit-central CI가 올린다(역할: bootstrap/app_deploy.tf. 저장소 이름을 바꾸면 거기도 바꾼다)
 resource "aws_ecr_repository" "collector" {
   name                 = "${local.name}/collector"
   image_tag_mutability = "IMMUTABLE"

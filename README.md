@@ -18,15 +18,16 @@
 | `neo4j.tf` | 중앙 Neo4j(부품 스펙 그래프 원본): EC2 t4g.medium 1대, 시작·중지 스케줄, 주 1회 스냅샷 2개 | 매일 02:30~05:30만 켬. 비공개 서브넷, 공인 IP 없음, 접속은 SSM만. `enable_central_neo4j`로 끌 수 있음 |
 | `kms.tf` | 배포 묶음 서명 키 (KMS 비대칭, ECC_NIST_P256) | 배치는 서명만, 배포 API는 공개키 읽기만 |
 | `budget.tf` | 월 예산 경보(prod 30, precheck 20 USD. 실제 50·80·100% + 예측 100%) | `budget_limit_usd`, `budget_alert_thresholds` |
-| `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할. 사전 점검만 권한 목록용 추적·Access Analyzer 역할(`create_precheck_trail`, `precheck_trail.tf`) | 계정마다 맨 처음 한 번 |
+| `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할, 앱 레포 배포 역할(`app_deploy.tf`). 사전 점검만 권한 목록용 추적·Access Analyzer 역할(`create_precheck_trail`, `precheck_trail.tf`) | 계정마다 맨 처음 한 번 |
 
 테이블(14개)은 여기서 만들지 않는다. 중앙 앱 레포의 `migrations/`가 만든다.
 
 ## 앱 레포와 나누는 일
 
 - **venfit-infra-central (여기):** 상자를 만든다. ECR, Fargate 작업 정의, Lambda 함수, 스케줄.
-- **중앙 앱 레포:** 내용물을 넣는다. 이미지를 빌드해 ECR에 올리고 `collector_image_tag`를 갱신하거나 새 작업 정의를 등록한다. Lambda 코드를 갱신한다.
+- **중앙 앱 레포:** 내용물을 넣는다. 이미지를 빌드해 ECR에 올리고, Lambda 코드를 갱신한다.
 - `lambda/distribution_api/`는 처음 만들 때 넣는 자리 채움 코드다. 실제 코드는 앱 CI가 올린다(`ignore_changes`).
+- **앱 레포가 쓰는 역할**: `venfit-central-github-app-deploy`(`bootstrap/app_deploy.tf`). `venfit-central`의 `main`에서 돈 GitHub Actions만 쓸 수 있고, 배포 API 함수 코드 갱신과 배치 이미지 올리기만 된다. 새 이미지를 배치에 쓰려면 이 레포에서 `collector_image_tag`를 바꾸는 PR을 올린다.
 
 ## 배포 API 경로
 
@@ -181,10 +182,11 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
    terraform init
    terraform apply -var aws_profile=venfit-central
    ```
-   출력값 `state_bucket`, `plan_role_arn`, `apply_role_arn`을 적어 둔다.
+   출력값 `state_bucket`, `plan_role_arn`, `apply_role_arn`, `app_deploy_role_arn`을 적어 둔다.
 4. GitHub 레포 설정 → Variables
    - 레포 변수: `AWS_REGION=ap-northeast-2`, `TF_STATE_BUCKET=<state_bucket>`, `AWS_PLAN_ROLE_ARN=<plan_role_arn>`, `BUDGET_EMAILS=["메일"]`
    - Environment `central` 변수: `AWS_APPLY_ROLE_ARN=<apply_role_arn>`
+   - **`venfit-central` 레포**의 Secret: `AWS_DEPLOY_ROLE_ARN=<app_deploy_role_arn>`(공개 로그에 계정 번호가 찍히지 않게 Variable이 아니라 Secret)
 5. 본체:
    ```
    cp backend.hcl.example backend.hcl        # 버킷 이름 채움
@@ -194,10 +196,12 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
    ```
 6. 이후는 PR로만 바꾼다. PR에서 plan 결과가 댓글로 달린다.
 7. 적용은 main 병합 후 Actions → terraform → **Run workflow**(main)를 직접 눌렀을 때만 된다. 병합만으로는 AWS가 바뀌지 않는다.
+8. 첫 apply 직후 배포 API에는 자리 채움 코드가 들어 있다. `venfit-central`에서 실제 코드를 올린 다음에 고객사 키를 넣는다.
 
 ## GitHub 설정 (현재)
 
 - Environment `central`: main 브랜치에서만 배포 가능. apply 역할은 이 Environment에서만 쓸 수 있다(OIDC 조건).
+- **OIDC `sub` 형식**: 2026-07-15 이후에 만든 레포는 `repo:소유자@ID/레포@ID:...`를 쓴다([GitHub 문서](https://docs.github.com/en/actions/reference/security/oidc)). bootstrap의 `github_subject_prefix`, `app_github_subject_prefix`가 이 값이다. 레포를 새로 만들거나 옮기면 `gh api repos/<소유자>/<레포>/actions/oidc/customization/sub`의 `sub_claim_prefix`로 바꾼다.
 - **main에는 자동 검사 `check (.)`, `check (bootstrap)`, `security`(보안 설정 검사)가 필수로 걸려 있다**(2026-12-16). 통과하지 않은 PR은 병합할 수 없다. 공개 레포라 무료 요금제에서도 걸 수 있다. 리뷰 승인 필수와 Environment 승인자 지정은 아직 걸지 않았다. apply는 지금처럼 main에서 수동 실행으로만 한다.
 
 ## 계정 연결 전에도 되는 것

@@ -3,7 +3,7 @@
 #   POST /signals  : 관리자가 승인한 신호(사업자번호, 표준 품목 개념, 규격, 근거 유형, 기준 월)만 받아
 #                    bundle 버킷 signals/<고객사ID>/<받은 날>/ 에 쓴다(같은 신호 ID는 한 번만). 쓰기 권한은 이 접두사뿐이다.
 # VPC 밖에 둔다(S3 서명만 하면 되므로 NAT 필요 없음).
-# 실제 코드는 CENTRAL 앱 레포의 api/에 두고, 그 CI가 함수 코드를 갱신한다.
+# 실제 코드는 venfit-central의 api/에 두고, 그 CI가 함수 코드를 갱신한다(역할: bootstrap/app_deploy.tf. 함수 이름을 바꾸면 거기도 바꾼다).
 # 여기 lambda/ 폴더의 코드는 처음 만들 때 넣는 자리 채움용이다.
 data "archive_file" "distribution_api" {
   type        = "zip"

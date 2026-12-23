@@ -4,7 +4,8 @@
 # 만드는 것
 #   1) Terraform state 버킷 (S3 잠금 파일 사용, DynamoDB 필요 없음)
 #   2) GitHub OIDC 공급자
-#   3) 역할 2개: plan(읽기 전용, PR에서) / apply(main 병합 후, Environment 승인 필요)
+#   3) 역할 3개: plan(읽기 전용, PR에서) / apply(main 병합 후, Environment 승인 필요)
+#      / 앱 배포(app_deploy.tf, venfit-central main에서만. 함수 코드와 이미지 올리기만)
 terraform {
   required_version = ">= 1.10.0"
   required_providers {
@@ -26,9 +27,23 @@ variable "aws_profile" {
 }
 
 variable "github_repo" {
-  description = "이 계정에 배포할 수 있는 유일한 레포"
+  description = "이 인프라를 배포하는 레포(태그용). 신뢰 조건은 github_subject_prefix를 쓴다"
   type        = string
   default     = "refactory-lgcns6th/venfit-infra-central"
+}
+
+# 2026-07-15 이후에 만든 레포는 OIDC sub에 소유자·레포 ID가 붙는다(repo:소유자@ID/레포@ID:...).
+# 레포를 새로 만들거나 옮기면 아래 명령의 sub_claim_prefix로 바꾼다. 형식이 다르면 역할을 못 쓴다.
+#   gh api repos/<소유자>/<레포>/actions/oidc/customization/sub
+variable "github_subject_prefix" {
+  description = "plan·apply 역할이 믿는 레포의 OIDC sub 앞부분"
+  type        = string
+  default     = "repo:refactory-lgcns6th@356102277/venfit-infra-central@1482248079"
+
+  validation {
+    condition     = can(regex("^repo:[^/:*?]+/[^/:*?]+$", var.github_subject_prefix))
+    error_message = "repo:소유자/레포 형식이어야 한다. 와일드카드(*, ?)는 쓸 수 없다."
+  }
 }
 
 variable "github_environment" {
@@ -137,8 +152,8 @@ data "aws_iam_policy_document" "plan_trust" {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:${var.github_repo}:pull_request",
-        "repo:${var.github_repo}:ref:refs/heads/main",
+        "${var.github_subject_prefix}:pull_request",
+        "${var.github_subject_prefix}:ref:refs/heads/main",
       ]
     }
   }
@@ -162,7 +177,7 @@ data "aws_iam_policy_document" "apply_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:environment:${var.github_environment}"]
+      values   = ["${var.github_subject_prefix}:environment:${var.github_environment}"]
     }
   }
 }
