@@ -1,4 +1,7 @@
-"""배포 API 자리 채움 코드 (실제 구현은 CENTRAL 앱 레포 api/).
+"""배포 API 자리 채움 코드 (실제 구현은 venfit-central의 api/).
+
+**README의 v11 형식을 모두 구현한 것이 아니다.** 처음 apply 뒤 함수가 뜨고 권한이 맞는지만 본다.
+없는 것: GET /files, POST /consent, customer_ref 가명, spec 목록, 서명된 목록을 응답에 바로 담기.
 
 모든 요청에 헤더 x-customer-id, x-customer-key 가 필요하다.
 고객사 키는 Secrets Manager에 {고객사ID: sha256(키)} 형태로 둔다.
@@ -15,7 +18,7 @@ POST /signals   관리자가 승인한 신호 올리기 (아키텍처 v2.2). 신
                 }]}
                 고객사명·고객사 ID·사내 품목명·품목 코드·수량·단가·납기·거래일·발주 번호가
                 하나라도 있으면 요청 전체를 거부한다. 이 밖의 필드도 거부한다.
-                같은 신호 ID는 한 번만 저장한다: signals/<고객사ID>/<받은 날(KST)>/<신호 ID>.json
+                저장: signals/<고객사ID>/<받은 날(KST)>/<요청 ID>.json (요청마다 하나)
 """
 import base64
 import datetime
@@ -24,11 +27,10 @@ import hmac
 import json
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
+import uuid
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
 
 # 서명 URL은 리전 엔드포인트(<버킷>.s3.<리전>.amazonaws.com)로 만든다. 기본 클라이언트는 전역 엔드포인트
 # (<버킷>.s3.amazonaws.com)로 서명해, 새로 만든 서울 버킷에서 "region is wrong; expecting us-east-1"(400)이 났다(12/20).
@@ -37,7 +39,7 @@ s3 = boto3.client(
     "s3",
     region_name=_REGION,
     endpoint_url=f"https://s3.{_REGION}.amazonaws.com",
-    config=Config(signature_version="s3v4", max_pool_connections=32, s3={"addressing_style": "virtual"}),
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
 )
 sm = boto3.client("secretsmanager")
 BUCKET = os.environ["BUNDLE_BUCKET"]
@@ -169,42 +171,13 @@ def _post_signals(event, cid):
     if signals is None:
         return _resp(400, {"error": "rejected", "reason": reason})
 
-    # 한 요청 안의 같은 신호는 하나로 줄인다
-    items = {x["signal_id"]: x for x in signals}
-    with ThreadPoolExecutor(16) as pool:
-        created = sum(pool.map(lambda x: _store_signal(cid, x, now), items.values()))
-    batch_hash = hashlib.sha256("".join(sorted(items)).encode()).hexdigest()
-    return _resp(202, {"accepted": len(items), "stored": created, "duplicates": len(items) - created, "id": batch_hash})
-
-
-def _put_once(key, body):
-    """없을 때만 쓴다(S3 조건부 쓰기). 이미 있으면 덮지 않고 False."""
-    for attempt in range(3):
-        try:
-            s3.put_object(Bucket=BUCKET, Key=key, Body=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                          ContentType="application/json", IfNoneMatch="*")
-            return True
-        except ClientError as e:
-            code = e.response.get("Error", {}).get("Code")
-            if code == "PreconditionFailed":
-                return False
-            if code != "ConditionalRequestConflict" or attempt == 2:  # 같은 신호가 동시에 들어오면 다시 해 본다
-                raise
-
-
-def _store_signal(cid, signal, now):
-    """같은 신호 ID는 날짜가 달라도 한 번만 저장한다. 새로 저장했으면 True.
-
-    폴더에 날짜가 있어 객체 이름만으로는 다른 날 다시 온 것을 못 막는다. 그래서 표식(_ids)을 먼저 쓴다.
-    표식에는 처음 받은 날을 적어 둔다. 표식만 쓰고 멈춘 경우는 다시 보낼 때 그 날짜로 이어서 저장한다.
-    """
-    sid = signal["signal_id"]
-    marker = f"{SIGNALS_PREFIX}_ids/{cid}/{sid}"
-    day = f"{now.astimezone(KST):%Y-%m-%d}"
-    if not _put_once(marker, {"day": day}):
-        day = json.loads(s3.get_object(Bucket=BUCKET, Key=marker)["Body"].read())["day"]
-    # 고객사는 객체 경로로만 구분한다. 본문에는 다섯 필드와 신호 ID, 받은 시각만 둔다
-    return _put_once(f"{SIGNALS_PREFIX}{cid}/{day}/{sid}.json", {"received_at": now.isoformat(), **signal})
+    # 요청마다 파일 하나. 다시 온 신호도 그대로 남기고, 중복은 수집 배치가 센다
+    rid = ((event.get("requestContext") or {}).get("requestId")) or uuid.uuid4().hex
+    s3.put_object(
+        Bucket=BUCKET, Key=f"{SIGNALS_PREFIX}{cid}/{now.astimezone(KST):%Y-%m-%d}/{rid}.json", ContentType="application/json",
+        Body=json.dumps({"received_at": now.isoformat(), "signals": signals}, ensure_ascii=False).encode("utf-8"),
+    )
+    return _resp(202, {"received": len(signals)})
 
 
 def handler(event, _context):

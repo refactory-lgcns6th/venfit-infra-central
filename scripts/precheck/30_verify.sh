@@ -6,7 +6,7 @@
 #   2. 중앙 DB 연결: 배치 안에서 psql로 접속
 #      중앙 Neo4j(EC2)를 먼저 켜고, 배치 보안 그룹에서 7687 접속(쓰기·읽기·지우기)을 본 뒤 끈다
 #   3. KMS 서명: 배치 역할로 manifest 서명 → bundle 버킷
-#   4. 배포 API: 키 없으면 401, 시험 고객사 키로 GET /manifest 200, 금지 필드 신호 400, 정상 신호 202 + signals/ 에 저장(같은 신호는 한 번만)
+#   4. 배포 API: 키 없으면 401, 시험 고객사 키로 GET /manifest 200, 금지 필드 신호 400, 정상 신호 202 + signals/ 에 저장(다시 보내면 파일이 하나 더)
 #   5. S3 서명 URL: 받은 URL로 manifest 200, 유효 시간 300초, 서명을 바꾸면 403
 #   6. 서명 검증: KMS 공개 키(PEM)로 노트북에서 openssl 검증, payload를 바꾸면 실패
 #   7. 수집 스케줄 상태, 예산
@@ -105,7 +105,7 @@ log "4. 배포 API"
 if [ "$DRY_RUN" -eq 1 ]; then
   run aws secretsmanager put-secret-value --secret-id "${NAME_PREFIX}/customer-keys" --secret-string "{\"${CUSTOMER_ID}\":\"<sha256(KEY)>\"}"
   run curl -s "${API}/manifest" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: <KEY>"
-  dry_skip "배포 API 인증"; dry_skip "배포 API GET /manifest"; dry_skip "신호 금지 필드 거부"; dry_skip "거부한 신호 저장 안 됨"; dry_skip "같은 신호 한 번만 저장"; dry_skip "신호 받기"
+  dry_skip "배포 API 인증"; dry_skip "배포 API GET /manifest"; dry_skip "신호 금지 필드 거부"; dry_skip "거부한 신호 저장 안 됨"; dry_skip "다시 온 신호도 저장"; dry_skip "신호 받기"
 else
   # 배포 API는 고객사 키를 실행 환경마다 한 번만 읽는다. verify를 다시 돌릴 때 새 키를 만들면 이미 떠 있는
   # 실행 환경은 옛 키로 401을 낸다(12/20). 앞 실행의 link.env 키가 있으면 그대로 쓴다.
@@ -142,22 +142,26 @@ EOF
   if [ "$c2" = "200" ]; then result "배포 API GET /manifest" PASS "200"
   else result "배포 API GET /manifest" FAIL "${c2}: aws logs tail /aws/lambda/${NAME_PREFIX}-distribution-api (비밀 값 customer-keys 캐시는 새 실행 환경에서 다시 읽는다)"; fi
   month=$("$PY" -c 'import datetime as d; t=d.date.today().replace(day=1)-d.timedelta(days=1); print(t.strftime("%Y-%m"))')
-  sig1="{\"business_no\":\"1234567890\",\"item_concept\":\"육각 볼트\",\"spec\":{\"axis\":\"나사 지름\",\"value\":\"M8\"},\"evidence\":\"goods_received\",\"base_month\":\"${month}\"}"
-  bad="{\"signals\":[{\"business_no\":\"1234567890\",\"item_concept\":\"육각 볼트\",\"spec\":{\"axis\":\"나사 지름\",\"value\":\"M8\"},\"evidence\":\"goods_received\",\"base_month\":\"${month}\",\"unit_price\":1000}]}"
+  # 자리 채움 코드는 spec이 객체 하나, 실제 코드(v11)는 목록이다. GET /manifest 응답으로 구분한다
+  spec='{"axis":"나사 지름","value":"M8"}'
+  if grep -q '"payload"' "${W}/manifest-resp.json"; then spec="[${spec}]"; fi
+  sig1="{\"business_no\":\"1234567890\",\"item_concept\":\"육각 볼트\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\"}"
+  bad="{\"signals\":[{\"business_no\":\"1234567890\",\"item_concept\":\"육각 볼트\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\",\"unit_price\":1000}]}"
   c3=$(code "${W}/r3.json" -X POST "${API}/signals" -H "content-type: application/json" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: ${CKEY}" --data-binary "$bad")
   if [ "$c3" = "400" ]; then result "신호 금지 필드 거부" PASS "unit_price가 있으면 400"
   else result "신호 금지 필드 거부" FAIL "${c3} (400이어야): ${W}/r3.json"; fi
   c4=$(code "${W}/r4.json" -X POST "${API}/signals" -H "content-type: application/json" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: ${CKEY}" --data-binary "{\"signals\":[${sig1}]}")
-  # 거부한 신호가 저장되지 않았는지도 본다: 정상 신호 1건을 보낸 뒤 이 고객사 파일은 정확히 1개여야 한다
-  # (다시 돌려도 같은 신호라 1개. 단, 기준 월이 바뀌면 1개 늘어난다)
+  # 거부한 신호는 저장되지 않고, 같은 신호를 다시 보내면 파일이 하나 더 생긴다(중복은 배치가 센다, 작업 지시 v11)
+  count() { aws s3 ls --recursive "s3://${BUNDLE}/signals/" | wc -l; }
+  n1=$(count)
   c5=$(code "${W}/r5.json" -X POST "${API}/signals" -H "content-type: application/json" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: ${CKEY}" --data-binary "{\"signals\":[${sig1}]}")
-  n=$(aws s3 ls --recursive "s3://${BUNDLE}/signals/${CUSTOMER_ID}/" | wc -l)
-  price=$(aws s3 cp --recursive --quiet "s3://${BUNDLE}/signals/${CUSTOMER_ID}/" "${W}/signals" && grep -rl unit_price "${W}/signals" | wc -l)
-  if [ "$c3" = "400" ] && [ "$price" = "0" ]; then result "거부한 신호 저장 안 됨" PASS "signals/${CUSTOMER_ID}/ 에 unit_price 없음"
+  n=$(count)
+  price=$(aws s3 cp --recursive --quiet "s3://${BUNDLE}/signals/" "${W}/signals" && grep -rl unit_price "${W}/signals" | wc -l)
+  if [ "$c3" = "400" ] && [ "$price" = "0" ]; then result "거부한 신호 저장 안 됨" PASS "signals/ 에 unit_price 없음"
   else result "거부한 신호 저장 안 됨" FAIL "응답 ${c3}, unit_price가 든 파일 ${price}개"; fi
-  if [ "$c5" = "202" ] && grep -q '"duplicates": 1' "${W}/r5.json"; then result "같은 신호 한 번만 저장" PASS "두 번째는 duplicates 1"
-  else result "같은 신호 한 번만 저장" FAIL "응답 ${c5}: ${W}/r5.json"; fi
-  if [ "$c4" = "202" ] && [ "$n" -ge 1 ]; then result "신호 받기" PASS "202, signals/${CUSTOMER_ID}/ ${n}개"
+  if [ "$c5" = "202" ] && [ "$n" -eq $((n1 + 1)) ]; then result "다시 온 신호도 저장" PASS "파일 ${n1} → ${n}개"
+  else result "다시 온 신호도 저장" FAIL "응답 ${c5}, 파일 ${n1} → ${n}개: ${W}/r5.json"; fi
+  if [ "$c4" = "202" ] && [ "$n1" -ge 1 ]; then result "신호 받기" PASS "202, signals/ ${n}개"
   else result "신호 받기" FAIL "응답 ${c4}, 저장 ${n}개: ${W}/r4.json"; fi
 fi
 
