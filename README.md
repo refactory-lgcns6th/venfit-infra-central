@@ -122,39 +122,74 @@ aws secretsmanager put-secret-value --secret-id venfit-central/customer-keys \
   openssl ec -pubin -inform DER -in bundle-signing.der -out bundle-signing.pem
   ```
 
-### manifest 형식 (데이터 담당 민경완 님과 맞출 것)
+### 배포 묶음 목록 `manifest.json` 형식 v2 (작업 지시 v11)
 
-`manifest.json`은 묶음 하나를 설명한다. 필드는 아래로 정했고, 세부 이름과 형식은 데이터 담당과 확정한다.
+목록은 이 파일 **하나**다. 그래프용 `graph/manifest.json`은 따로 두지 않는다. 만드는 코드는 `venfit-central`의 배치가 맡는다.
 
-| 필드 | 뜻 |
-|---|---|
-| `version` | 묶음 버전 (늘어나는 번호) |
-| `created_at` | 생성 시각 (ISO 8601, UTC) |
-| `files` | 파일 목록. 각 항목은 S3 키와 `sha256` |
-| `deleted_count` | 이번 변경분에서 지운 건수 |
-| `key_id` | 서명한 KMS 키 ARN |
-| `signature` | 위 필드를 정해진 순서로 직렬화한 값에 대한 ECDSA_SHA_256 서명 (base64) |
+```json
+{
+  "payload": "<base64: 서명한 바이트 그대로>",
+  "signature": {"alg": "ECDSA_SHA_256", "key_id": "<KMS 키 ARN>", "value": "<base64: DER 서명>"}
+}
+```
 
-### 그래프 묶음 (`graph/`, `schema/`, 작업 지시 v10)
+받는 쪽은 `payload`를 base64로 푼 **바이트 그대로** 서명을 확인한다. JSON을 다시 만들어 확인하지 않는다. KMS `Sign`은 원문을 4KB까지만 받으므로 배치는 SHA-256을 먼저 계산해 `MessageType = DIGEST`로 서명한다.
 
-고객사 Neo4j 읽기 전용 사본에 넣을 파일이다. 변경분은 수집 배치가 만들고(앱 코드는 이 레포 밖), 기준 덤프는 첫 설치 때 사람이 뜬다(아래).
+`payload` 안쪽:
+
+```json
+{
+  "bundle_version": 12,
+  "created_at": "2027-01-11T18:00:00Z",
+  "schemas": [{"spec_type": "bolt", "key": "schema/bolt.json", "sha256": "..."}],
+  "datasets": {
+    "vendor": {
+      "full": {"version": 1, "key": "vendor/full-v1.tar", "sha256": "..."},
+      "deltas": [{"version": 2, "key": "vendor/delta-v2.tar", "sha256": "..."}]
+    },
+    "graph": {
+      "full": {"version": 1, "key": "graph/base-v1.dump", "sha256": "...",
+               "labels": ["Part", "Spec"], "relationship_types": ["HAS_SPEC"],
+               "node_count": 8, "relationship_count": 3},
+      "deltas": [{"version": 2, "key": "graph/delta-v2.cypher", "sha256": "...",
+                  "node_count": 9, "relationship_count": 4}]
+    },
+    "term_embedding": {
+      "model_id": "amazon.titan-embed-text-v2:0", "dimension": 1024,
+      "full": {"version": 1, "key": "term_embedding/full-v1.parquet", "sha256": "..."},
+      "deltas": []
+    }
+  }
+}
+```
+
+- `bundle_version`과 데이터셋의 `version`은 정수다. 데이터셋마다 버전이 따로 늘어나므로 바뀌지 않은 데이터셋은 그대로 둔다.
+- `deltas`는 `full.version + 1`부터 빠짐없이 순서대로다.
+- `graph.deltas[]`의 수는 **그 변경분까지 적용한 뒤**의 노드·관계 수다. 새 라벨이나 관계 종류가 생기면 `full`의 목록에도 더한다.
+- `term_embedding`은 변경분이 없다. 바뀌면 `full`을 통째로 바꾼다. `model_id`·`dimension`이 고객사 설정과 다르면 고객사가 받지 않는다.
 
 | 파일 | 내용 |
 |---|---|
+| `vendor/full-vN.tar` | 업체 정보 전체. 압축하지 않은 tar 안에 표마다 `<표>.parquet` |
+| `vendor/delta-vN.tar` | v(N-1) → vN 변경분. `<표>.upsert.parquet`, `<표>.delete.parquet` |
 | `graph/base-vN.dump` | 기준 덤프(`neo4j-admin database dump neo4j`). 고객사 첫 설치 때 한 번 |
 | `graph/delta-vN.cypher` | v(N-1) → vN 변경분. 한 줄에 한 문장 |
-| `graph/manifest.json` | 이전·새·기준 버전, 변경분 목록, 해시, 라벨·관계 종류, 노드·관계 수 |
+| `term_embedding/full-vN.parquet` | 정의 임베딩 전체 |
 | `schema/<스펙 종류>.json` | 스펙별 스키마 |
 
-- **서명**: 위 파일을 모두 다른 묶음 파일과 같이 `manifest.json`의 `files`(S3 키와 `sha256`)에 넣는다. 서명 키·범위를 따로 두지 않는다.
-- **`graph/manifest.json` 형식과 변경분 규칙**(허용 문장, 라벨)은 받는 쪽인 [venfit-deploy `apps/neo4j/README.md`](https://github.com/refactory-lgcns6th/venfit-deploy/blob/main/apps/neo4j/README.md)에 있다. 고객사 파드가 그 형식대로 검사하고, 어긋나면 적재하지 않는다.
-- 이미 낸 덤프·변경분은 같은 이름으로 덮지 않는다. 고객사가 받는 중일 수 있다.
+- 이미 낸 파일은 같은 이름으로 덮지 않는다. 고객사가 받는 중일 수 있다. 파일을 모두 올린 뒤 `manifest.json`을 마지막에 바꾼다.
+- 지우는 규칙은 `deltas/`(옛 경로) 90일뿐이라 **위 경로의 파일은 저절로 지워지지 않는다.** 그래프는 고객사 볼륨이 고장 나면 기준 덤프부터 다시 채우므로 남아 있어야 한다.
+- 변경분 Cypher 규칙(허용 문장, 라벨)은 받는 쪽인 [venfit-deploy `apps/neo4j/README.md`](https://github.com/refactory-lgcns6th/venfit-deploy/blob/main/apps/neo4j/README.md)에 있다. 고객사 파드가 검사하고, 어긋나면 적재하지 않는다.
+
+### 그래프와 임베딩 만들기 (작업 지시 v10)
+
+변경분은 수집 배치가 만들고(앱 코드는 이 레포 밖), 기준 덤프는 첫 설치 때 사람이 뜬다(아래).
 
 배치가 하는 순서
 1. 서로 다른 스펙 값만 한 번씩 LLM으로 분해한다. `SPEC_MODEL_ID`와 스키마 생성(스펙 종류마다 한 번)용 `SCHEMA_MODEL_ID` 모두 Haiku 5.5다. Haiku가 장애일 때만 `FALLBACK_MODEL_ID`(GPT-6 Luna, Bedrock)를 쓴다. 정의 임베딩은 `EMBEDDING_MODEL_ID`(Titan V2)를 `EMBEDDING_DIMENSIONS`(1024)로 부르고, 고객사와 같아야 한다. 하루 호출은 임베딩까지 합쳐서 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다. Global 추론이라 해외 리전에서 처리될 수 있다.
 2. LLM 결과를 먼저 **중앙 RDS**에 저장한다(정본).
 3. RDS를 읽어 Cypher(`MERGE`·`SET`·`DETACH DELETE`)를 조립하고 중앙 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`)에 쓴다.
-4. 변경분 → `graph/manifest.json` → 서명한 `manifest.json` 순서로 올린다.
+4. 변경분을 올린 뒤 서명한 `manifest.json`을 마지막에 올린다.
 
 **기준 덤프는 고객사에 처음 설치할 때 한 번만 만든다**(사용자 결정 2026-12-22). 그 시점의 중앙 그래프를 담는다. 고객사는 데이터를 디스크에 남기고, 그 뒤로는 새 변경분만 받는다. 그래서 배치는 변경분만 만들고, 덤프는 사람이 뜬다.
 
@@ -168,7 +203,7 @@ sudo mv /var/lib/venfit-neo4j/dump/neo4j.dump /var/lib/venfit-neo4j/dump/base-vN
 sudo docker start neo4j
 ```
 
-이어서 묶음 버킷에 올린다(`<버킷>`은 `terraform output -raw bundle_bucket`). 마지막 줄의 sha256은 `graph/manifest.json`에 적는다.
+이어서 묶음 버킷에 올린다(`<버킷>`은 `terraform output -raw bundle_bucket`). 마지막 줄의 sha256은 `manifest.json`의 `datasets.graph.full`에 적는다.
 
 ```
 sudo env AWS_USE_DUALSTACK_ENDPOINT=true aws s3api put-object --region ap-northeast-2 --bucket <버킷> --key graph/base-vN.dump --body /var/lib/venfit-neo4j/dump/base-vN.dump --if-none-match '*'
