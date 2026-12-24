@@ -57,7 +57,7 @@ venfit-infra-customer 사전 점검과 **같은 계정, 같은 IAM 사용자**�
 | 신호 | 같은 신호 두 번 → S3 파일 두 개, 경로에 고객사 ID 없음, `spec: []` 202, `signals: []` 400 |
 | 동의 | 같은 내용 두 번 → 202와 같은 `status`, 같은 `request_id`에 다른 내용 → 409 |
 
-동의 요청의 본문 항목은 아직 정해지지 않았다. 정해지면 `CONSENT_A`, `CONSENT_B`(`REQUEST_ID` 자리에 값이 들어간다)로 바꿔 넣거나 스크립트 기본값을 고친다.
+동의 요청의 본문은 `request_id`(UUID), `action`(`GRANT`·`REVOKE`), `requested_at`이다. 같은 내용을 두 번 보내야 하므로 `requested_at`은 고정값을 쓴다. 다른 본문으로 시험하려면 `CONSENT_A`, `CONSENT_B`(`REQUEST_ID` 자리에 UUID가 들어간다)를 바꿔 넣는다.
 
 ## 그 밖
 

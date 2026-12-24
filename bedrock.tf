@@ -7,7 +7,8 @@
 #               global 프로필이 없고 서울 리전 안에서만 부른다.
 #               출처: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-titan-text-embeddings-v2.html
 #   LLM은 모델마다 Global 교차 리전 추론 프로필(global.<ID>)로만 부른다. 서울은 global만 된다.
-#   요청이 해외 리전에서 처리될 수 있다. 보내는 것은 공개 스펙 값(규격 문자열)뿐이고 고객사 거래 정보는 없다.
+#   요청이 해외 리전에서 처리될 수 있다. LLM에 보내는 것은 공개 스펙 값(규격 문자열)뿐이다. 고객사 품목명은 보내지 않는다.
+#   임베딩(Titan, 서울 리전)에는 고객사가 동의한 입고 품목명도 보낸다.
 #   하루 호출 상한은 배치 환경 변수 SPEC_LLM_DAILY_CALL_LIMIT(임베딩까지 합계, 앱이 지킨다). 예산 알림(월 30 USD)은 그대로.
 # IAM은 AWS 문서의 Global cross-Region inference 예시(3단계)를 따른다. LLM 모델마다 세 문장이다.
 #   1) 이 리전의 global 추론 프로필

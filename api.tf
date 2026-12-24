@@ -1,8 +1,8 @@
 # 배포 API: 고객사 동기화 작업(mirror)이 부른다.
 #   GET  /manifest : 고객사 키 확인 -> 서명된 배포 묶음 목록
 #   GET  /files    : 목록에 있는 파일의 5분짜리 S3 서명 URL
-#   POST /signals  : 관리자가 승인한 신호를 bundle 버킷 signals/<customer_ref>/<받은 날>/ 에 쓴다
-#   POST /consent  : 동의·철회를 consent/ 에 쓴다. 형식은 README "배포 API 경로"
+#   POST /signals  : 관리자가 동의한 입고 신호를 bundle 버킷 signals/<customer_ref>/<받은 날>/ 에 쓴다
+#   POST /signals/consent : 신호 제공 동의·철회를 consent/ 에 쓴다. 형식은 README "배포 API 경로"
 # VPC 밖에 두고 S3에만 쓴다(작업 지시 v11). 중앙 DB에는 수집 배치가 넣는다. 묶음 서명(kms:Sign)도 배치만 한다.
 # 실제 코드는 venfit-central의 api/에 두고, 그 CI가 함수 코드를 갱신한다(역할: bootstrap/app_deploy.tf. 함수 이름을 바꾸면 거기도 바꾼다).
 # 여기 lambda/ 폴더의 코드는 처음 만들 때 넣는 자리 채움용이다.
@@ -75,7 +75,7 @@ resource "aws_lambda_function" "distribution_api" {
   runtime       = "python3.12"
   handler       = "handler.handler"
   architectures = ["arm64"]
-  timeout       = 30 # 신호 500개를 하나씩 저장한다(16개씩 동시에)
+  timeout       = 30 # 신호는 요청마다 파일 하나만 쓴다. S3나 Secrets Manager 응답이 늦을 때를 위한 여유다
   memory_size   = 256
 
   filename         = data.archive_file.distribution_api.output_path
