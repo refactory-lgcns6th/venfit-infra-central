@@ -145,8 +145,8 @@ EOF
   # 자리 채움 코드는 spec이 객체 하나, 실제 코드(v11)는 목록이다. GET /manifest 응답으로 구분한다
   spec='{"axis":"나사 지름","value":"M8"}'
   if grep -q '"payload"' "${W}/manifest-resp.json"; then spec="[${spec}]"; fi
-  sig1="{\"business_no\":\"1234567890\",\"item_concept\":\"육각 볼트\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\"}"
-  bad="{\"signals\":[{\"business_no\":\"1234567890\",\"item_concept\":\"육각 볼트\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\",\"unit_price\":1000}]}"
+  sig1="{\"business_no\":\"1234567890\",\"item_name\":\"SUS 볼트 M8\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\"}"
+  bad="{\"signals\":[{\"business_no\":\"1234567890\",\"item_name\":\"SUS 볼트 M8\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\",\"unit_price\":1000}]}"
   c3=$(code "${W}/r3.json" -X POST "${API}/signals" -H "content-type: application/json" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: ${CKEY}" --data-binary "$bad")
   if [ "$c3" = "400" ]; then result "신호 금지 필드 거부" PASS "unit_price가 있으면 400"
   else result "신호 금지 필드 거부" FAIL "${c3} (400이어야): ${W}/r3.json"; fi

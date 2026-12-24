@@ -20,7 +20,7 @@
 | `budget.tf` | 월 예산 경보(prod 30, precheck 20 USD. 실제 50·80·100% + 예측 100%) | `budget_limit_usd`, `budget_alert_thresholds` |
 | `bootstrap/` | state 버킷, GitHub OIDC, plan·apply 역할, 앱 레포 배포 역할(`app_deploy.tf`). 사전 점검만 권한 목록용 추적·Access Analyzer 역할(`create_precheck_trail`, `precheck_trail.tf`) | 계정마다 맨 처음 한 번 |
 
-테이블(14개)은 여기서 만들지 않는다. 중앙 앱 레포의 `migrations/`가 만든다.
+표는 여기서 만들지 않는다. `venfit-central`의 마이그레이션이 만든다.
 
 ## 앱 레포와 나누는 일
 
@@ -33,22 +33,33 @@
 
 모든 요청에 헤더 `x-customer-id`, `x-customer-key`가 필요하다.
 
-작업 지시 v11의 형식이다. 구현은 `venfit-central`의 `api/`가 맡는다. 이 레포의 `lambda/distribution_api/`는 자리 채움 코드라 이 형식을 모두 갖추지 않는다.
+형식의 정본은 `venfit-central`의 `contracts/distribution-api.md`이고, 구현은 그 레포의 `api/`가 맡는다. 이 레포의 `lambda/distribution_api/`는 자리 채움 코드라 이 형식을 모두 갖추지 않는다.
 
 | 경로 | 하는 일 | 응답 |
 |---|---|---|
 | `GET /manifest` | 서명된 배포 묶음 목록 | 200 `{"payload": "<base64>", "signature": {"alg", "key_id", "value"}}` ("manifest 형식") |
 | `GET /files?key=<키>` | 목록에 **있는** 파일의 서명 URL | 200 `{"file_url": "...", "expires_in": 300}`. 목록에 없는 키는 403 |
-| `POST /signals` | 관리자가 승인한 신호 올리기 | 202 `{"received": <건수>}` |
-| `POST /consent` | 동의·철회 기록 | 202 `{"status": "GRANTED"}` 또는 `{"status": "REVOKED"}` |
+| `POST /signals` | 관리자가 동의한 입고 신호 올리기 | 202 `{"received": <건수>}` |
+| `POST /signals/consent` | 신호 제공 동의·철회 기록 | 202 `{"status": "GRANTED"}` 또는 `{"status": "REVOKED"}` |
+
+오류는 `{"error": "<종류>"}`다.
+
+| 코드 | `error` | 언제 |
+|---|---|---|
+| 400 | `invalid json`, `rejected` | 본문을 읽을 수 없거나 검사에 걸림. 아무것도 저장하지 않는다 |
+| 401 | `unauthorized` | 고객사 ID나 키가 틀림 |
+| 403 | `forbidden` | `GET /files`의 키가 목록에 없음 |
+| 404 | `no bundle`, `not found` | 아직 낸 묶음이 없음, 없는 경로 |
+| 409 | `conflict` | `POST /signals/consent`: 같은 `request_id`로 다른 내용이 이미 있음 |
+| 413 | `too large` | 본문이 256KB를 넘음 |
 
 ### `POST /signals`
 
 ```json
 {"signals": [{
   "business_no": "1234567890",
-  "item_concept": "육각 볼트",
-  "spec": [{"axis": "나사 지름", "value": "8", "unit": "mm"}, {"axis": "재질", "value": "SUS304"}],
+  "item_name": "SUS 볼트 M8",
+  "spec": [{"axis": "나사 지름", "value": 8, "unit": "mm"}, {"axis": "재질", "value": "SUS304"}],
   "evidence": "goods_received",
   "base_month": "2026-12"
 }]}
@@ -57,24 +68,40 @@
 | 필드 | 뜻 | 검사 |
 |---|---|---|
 | `business_no` | 공급사 사업자번호 | 숫자 10자리(`-`는 지움) |
-| `item_concept` | 표준 품목 개념(용어집 기준) | 1~100자 |
-| `spec` | 표준 규격 목록 | `[{axis, value, unit?}]`. `unit`을 안 보내면 `null`로 저장한다. 규격이 없으면 빈 목록 `[]` |
+| `item_name` | ERP 입고 품목명 원문 | 비어 있지 않은 문자열. 공백뿐이면 400. 받은 그대로 저장한다(앞뒤 공백, 자모가 나뉜 한글도 바꾸지 않는다) |
+| `spec` | 규격 목록 | `[{axis, value, unit?}]`, 10개까지. 규격이 없으면 빈 목록 `[]` |
+| `spec[].axis` | 축 이름 | 비어 있지 않은 문자열. 앞뒤 공백을 지워 저장한다. 지운 뒤 겹치는 축이 있으면 400 |
+| `spec[].value` | 값 | 비어 있지 않은 문자열, 숫자, 불리언. 형을 그대로 저장한다(`8`과 `"8"`은 다르다). 문자열은 앞뒤 공백을 지운다. `null`, 객체, 배열, `NaN`, 무한대는 400 |
+| `spec[].unit` | 단위 | 비어 있지 않은 문자열이나 `null`. 앞뒤 공백을 지운다. 안 보내면 `null`로 저장한다 |
 | `evidence` | 근거 유형 | `goods_received`(입고 완료)만 |
 | `base_month` | 기준 월 | `YYYY-MM`, 이번 달까지 |
 
-- `"signals": []`(빈 목록)는 400이다.
+- 한 번에 1~500건, 본문 256KB까지다. `"signals": []`(빈 목록)는 400이다.
 - **금지 필드가 하나라도 있으면 요청 전체를 400으로 거부한다**: `customer_name`, `customer_id`, `internal_item_name`, `item_code`, `quantity`, `unit_price`, `due_date`, `transaction_date`, `po_number`(중첩된 곳까지 본다). 표에 없는 필드도 거부한다. 거부한 요청은 아무것도 저장하지 않는다.
-- **저장**: 요청마다 `signals/<customer_ref>/<받은 날 yyyy-mm-dd, KST>/<요청 ID>.json` 하나. 같은 신호가 다시 와도 새 파일로 남긴다. 중복은 수집 배치가 셀 때 없앤다.
+- **저장**: 요청마다 `signals/<customer_ref>/<받은 날 yyyy-mm-dd, KST>/<요청 ID>.json` 하나. 같은 신호가 다시 와도 새 파일로 남긴다. 중복은 수집 배치가 집계할 때 없앤다.
 - **`customer_ref`**: 고객사 ID를 비밀 값 `venfit-central/customer-ref-hmac`으로 HMAC한 가명이다. 고객사 ID는 S3 경로에도 본문에도 남기지 않는다. 키는 Lambda만 읽고 **바꾸지 않는다**(바꾸면 같은 고객사가 둘로 세어진다).
 - 받은 신호는 **1년** 뒤 지운다(고객사 감사 로그와 같음).
-- **경로 전체**: 고객사 동기화 작업이 거래 이력에서 신호를 뽑고 관리자가 승인한 것만 → `POST /signals` → S3 `signals/` → 배치가 읽어 중앙 RDS에 누적·판정 → 통과한 것만 다음 묶음에 넣는다.
-- **승격**: 수집 배치가 (공급사, 품목, 규격)마다 **서로 다른 `customer_ref` 수가 `SIGNAL_MIN_CUSTOMERS`(변수 `signal_min_customers`, 기본 3) 이상일 때만** 승격한다.
+- **경로 전체**: 고객사 동기화 작업이 거래 이력에서 신호를 뽑고, 관리자가 동의한 상태일 때만 → `POST /signals` → S3 `signals/` → 배치가 읽어 중앙 RDS에 누적·판정 → 통과한 것만 다음 묶음에 넣는다.
+- **배포(승격)**: 신호는 고객사 1곳만 있어도 올라온다. 수집 배치는 (사업자번호, 중앙이 판정한 품목, 정규화한 규격)마다 **현재 동의한** 서로 다른 `customer_ref`를 세고, `SIGNAL_MIN_CUSTOMERS`(변수 `signal_min_customers`, 기본 3) 이상이면 `supply_summary`로 **자동 배포**한다. 사람의 공개 승인은 없다. 기준보다 적어지면 다음 변경분에서 지운다.
+- 배포하는 품목명은 고객사가 보낸 원문이 아니라 중앙이 정한 공개 품목명이다. 고객사 가명, 고객사 수, 기준 월은 배포하지 않는다.
 
-### `POST /consent`
+### `POST /signals/consent`
 
-- 본문에 고객사가 만든 `request_id`를 넣는다. `consent/<request_id>.json`에 **S3 조건부 쓰기**(`If-None-Match: *`)로 한 번만 저장하고, 서버가 받은 시각을 함께 적는다.
-- 같은 `request_id`가 다시 오면 내용을 비교한다. 같으면 처음 결과를 그대로 주고, 다르면 **409**다.
-- 증빙이라 지우는 규칙을 두지 않는다. 철회하면 배치가 그 고객사의 신호를 빼고 다시 판정한다.
+```json
+{"request_id": "6f1c1e0a-3c55-4b0e-9d3e-0c8b1b1f2a10", "action": "GRANT", "requested_at": "2026-12-24T06:00:00Z"}
+```
+
+| 필드 | 뜻 | 검사 |
+|---|---|---|
+| `request_id` | 고객사가 만든 요청 ID | UUID |
+| `action` | 동의 또는 철회 | `GRANT` 또는 `REVOKE` |
+| `requested_at` | 관리자가 요청한 시각 | 시간대가 있는 ISO 8601 시각. UTC로 맞춰 저장한다 |
+
+- 필드는 이 세 개뿐이다. 다른 필드가 있으면 400이다. 본문은 256KB까지다.
+- `consent/<request_id>.json`에 **S3 조건부 쓰기**(`If-None-Match: *`)로 한 번만 저장하고, 서버가 받은 시각과 `customer_ref`를 함께 적는다. 고객사 ID는 남기지 않는다.
+- 같은 `request_id`가 다시 오면 내용을 비교한다. 같으면 처음 결과를 그대로 주고, 다르면(다른 고객사가 쓴 경우 포함) **409**다.
+- 현재 상태는 배치가 정한다. 고객사마다 서버가 받은 시각이 가장 늦은 기록을 쓰고, 같으면 철회가 우선이다.
+- 증빙이라 지우는 규칙을 두지 않는다. 철회하면 배치가 그 고객사의 신호를 빼고 다시 집계한다.
 
 ### 배포 API Lambda의 권한
 
@@ -90,7 +117,7 @@ VPC 밖에 있고 S3에만 쓴다. 중앙 DB에는 접속하지 않는다.
 
 버킷 목록 조회 권한이 없어 S3에 없는 파일도 404가 아니라 403으로 보인다.
 
-- 테이블과 승격 로직은 `venfit-central`이 맡는다. 이 레포는 S3 접두사, 권한, 환경 변수만 만든다.
+- 표와 신호 집계는 `venfit-central`이 맡는다. 이 레포는 S3 접두사, 권한, 환경 변수만 만든다.
 
 #### 시험용 모의 고객사 키 (3곳 이상)
 
@@ -186,7 +213,7 @@ aws secretsmanager put-secret-value --secret-id venfit-central/customer-keys \
 변경분은 수집 배치가 만들고(앱 코드는 이 레포 밖), 기준 덤프는 첫 설치 때 사람이 뜬다(아래).
 
 배치가 하는 순서
-1. 서로 다른 스펙 값만 한 번씩 LLM으로 분해한다. `SPEC_MODEL_ID`와 스키마 생성(스펙 종류마다 한 번)용 `SCHEMA_MODEL_ID` 모두 Haiku 5.5다. Haiku가 장애일 때만 `FALLBACK_MODEL_ID`(GPT-6 Luna, Bedrock)를 쓴다. 정의 임베딩은 `EMBEDDING_MODEL_ID`(Titan V2)를 `EMBEDDING_DIMENSIONS`(1024)로 부르고, 고객사와 같아야 한다. 하루 호출은 임베딩까지 합쳐서 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. 보내는 것은 공개 스펙 문자열뿐이다. Global 추론이라 해외 리전에서 처리될 수 있다.
+1. 서로 다른 스펙 값만 한 번씩 LLM으로 분해한다. `SPEC_MODEL_ID`와 스키마 생성(스펙 종류마다 한 번)용 `SCHEMA_MODEL_ID` 모두 Haiku 5.5다. Haiku가 장애일 때만 `FALLBACK_MODEL_ID`(GPT-6 Luna, Bedrock)를 쓴다. 정의 임베딩은 `EMBEDDING_MODEL_ID`(Titan V2)를 `EMBEDDING_DIMENSIONS`(1024)로 부르고, 고객사와 같아야 한다. 하루 호출은 임베딩까지 합쳐서 `SPEC_LLM_DAILY_CALL_LIMIT`를 넘지 않는다. LLM에 보내는 것은 공개 스펙 문자열뿐이다. Global 추론이라 해외 리전에서 처리될 수 있다. 임베딩에는 고객사가 동의한 입고 품목명도 보내고, 서울 리전 안에서만 처리한다.
 2. LLM 결과를 먼저 **중앙 RDS**에 저장한다(정본).
 3. RDS를 읽어 Cypher(`MERGE`·`SET`·`DETACH DELETE`)를 조립하고 중앙 Neo4j(`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`)에 쓴다.
 4. 변경분을 올린 뒤 서명한 `manifest.json`을 마지막에 올린다.

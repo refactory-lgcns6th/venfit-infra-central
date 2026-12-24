@@ -1,6 +1,6 @@
-# 중앙 업체 DB (메타데이터 DB v3: vendor + 메타데이터·용어집 13개 표)
+# 중앙 업체 DB
 # enable_central_db = false 이면 만들지 않는다(v1.9: Fargate + DuckDB, 결과는 S3).
-# 테이블은 CENTRAL 앱 레포의 migrations/가 만든다. 여기서는 DB 인스턴스만.
+# 표는 venfit-central의 마이그레이션이 만든다. 여기서는 DB 인스턴스만.
 # 마스터 비밀번호는 RDS가 Secrets Manager에 만들고 돌린다(코드·state에 안 남음).
 resource "aws_db_instance" "central" {
   count = var.enable_central_db ? 1 : 0

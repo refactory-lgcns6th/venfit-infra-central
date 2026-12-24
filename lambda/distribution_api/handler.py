@@ -1,16 +1,16 @@
 """배포 API 자리 채움 코드 (실제 구현은 venfit-central의 api/).
 
-**README의 v11 형식을 모두 구현한 것이 아니다.** 처음 apply 뒤 함수가 뜨고 권한이 맞는지만 본다.
-없는 것: GET /files, POST /consent, customer_ref 가명, spec 목록, 서명된 목록을 응답에 바로 담기.
+**README의 형식을 모두 구현한 것이 아니다.** 처음 apply 뒤 함수가 뜨고 권한이 맞는지만 본다.
+없는 것: GET /files, POST /signals/consent, customer_ref 가명, spec 목록, 서명된 목록을 응답에 바로 담기.
 
 모든 요청에 헤더 x-customer-id, x-customer-key 가 필요하다.
 고객사 키는 Secrets Manager에 {고객사ID: sha256(키)} 형태로 둔다.
 
 GET  /manifest  변경분 받기. 응답 {"manifest_url": "<5분짜리 S3 서명 URL>", "expires_in": 300}
-POST /signals   관리자가 승인한 신호 올리기 (아키텍처 v2.2). 신호 하나는 다섯 필드와 신호 ID다.
+POST /signals   관리자가 동의한 입고 신호 올리기. 신호 하나는 다섯 필드와 신호 ID다.
                 {"signals": [{
                     "business_no": "1234567890",                       사업자번호 10자리
-                    "item_concept": "육각 볼트",                        표준 품목 개념(용어집 기준)
+                    "item_name": "SUS 볼트 M8",                        ERP 입고 품목명 원문
                     "spec": {"axis": "나사 지름", "value": "M8"},       표준 규격 축 + 값
                     "evidence": "goods_received",                      근거 유형: 입고 완료만
                     "base_month": "2026-12",                           기준 월
@@ -46,7 +46,7 @@ BUCKET = os.environ["BUNDLE_BUCKET"]
 TTL = int(os.environ.get("URL_TTL_SECONDS", "300"))
 SIGNALS_PREFIX = os.environ.get("SIGNALS_PREFIX", "signals/")
 
-SIGNAL_FIELDS = {"business_no", "item_concept", "spec", "evidence", "base_month"}
+SIGNAL_FIELDS = {"business_no", "item_name", "spec", "evidence", "base_month"}
 SPEC_FIELDS = {"axis", "value"}
 EVIDENCE_TYPES = {"goods_received"}  # 입고 완료
 # 하나라도 있으면 요청 전체를 거부한다(고객사 거래 정보는 중앙으로 올리지 않는다)
@@ -125,8 +125,8 @@ def _validate_signals(payload, now):
         bno = s["business_no"]
         if not isinstance(bno, str) or not BUSINESS_NO.match(bno.replace("-", "")):
             return None, f"signals[{i}].business_no: 사업자번호 10자리여야 한다"
-        if not _text(s["item_concept"]):
-            return None, f"signals[{i}].item_concept: 1~{MAX_TEXT_LEN}자 문자열이어야 한다"
+        if not _text(s["item_name"]):
+            return None, f"signals[{i}].item_name: 1~{MAX_TEXT_LEN}자 문자열이어야 한다"
         spec = s["spec"]
         if not isinstance(spec, dict) or set(spec) != SPEC_FIELDS or not all(_text(spec[k]) for k in SPEC_FIELDS):
             return None, f"signals[{i}].spec: axis, value 두 문자열이어야 한다"
@@ -137,7 +137,7 @@ def _validate_signals(payload, now):
             return None, f"signals[{i}].base_month: YYYY-MM 형식, 이번 달 이전이어야 한다"
         signal = {
             "business_no": bno.replace("-", ""),
-            "item_concept": s["item_concept"].strip(),
+            "item_name": s["item_name"].strip(),
             "spec": {"axis": spec["axis"].strip(), "value": spec["value"].strip()},
             "evidence": s["evidence"],
             "base_month": month,

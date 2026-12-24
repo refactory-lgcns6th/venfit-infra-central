@@ -105,7 +105,7 @@ resource "aws_ecs_task_definition" "collector" {
         { name = "RAW_BUCKET", value = aws_s3_bucket.this["raw"].bucket },
         { name = "BUNDLE_BUCKET", value = aws_s3_bucket.this["bundle"].bucket },
         { name = "SIGNING_KEY_ID", value = aws_kms_key.bundle_signing.arn },
-        # 신호: bundle 버킷 signals/<customer_ref>/<받은 날>/<요청 ID>.json 을 읽어 같은 신호는 한 번만 세고, 서로 다른 customer_ref 수가 이 값 이상일 때만 승격한다
+        # 신호: bundle 버킷 signals/<customer_ref>/<받은 날>/<요청 ID>.json 을 읽어 같은 신호는 한 번만 세고, 현재 동의한 서로 다른 customer_ref 수가 이 값 이상일 때만 배포한다(README "배포 API 경로")
         { name = "SIGNALS_PREFIX", value = "signals/" },
         { name = "CONSENT_PREFIX", value = "consent/" },
         { name = "SIGNAL_MIN_CUSTOMERS", value = tostring(var.signal_min_customers) },
