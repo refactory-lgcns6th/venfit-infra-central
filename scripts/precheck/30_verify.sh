@@ -175,18 +175,24 @@ if [ "$DRY_RUN" -eq 1 ]; then
 else
   aws kms get-public-key --key-id "$KEY_ARN" --query PublicKey --output text | "$PY" -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "${W}/pub.der"
   openssl pkey -pubin -inform DER -in "${W}/pub.der" -out "$PEM"
-  url=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_url"])' "${W}/manifest-resp.json" 2>/dev/null)
-  ttl=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["expires_in"])' "${W}/manifest-resp.json" 2>/dev/null)
-  m=$(curl -s -o "${W}/manifest.json" -w '%{http_code}' "$url")
-  t=$(curl -s -o /dev/null -w '%{http_code}' "${url/X-Amz-Signature=/X-Amz-Signature=0}")
-  if [ "$m" = "200" ] && [ "$ttl" = "300" ] && [ "$t" = "403" ]; then result "S3 서명 URL" PASS "200, 300초, 서명을 바꾸면 403"
-  else result "S3 서명 URL" FAIL "받기 ${m}, 유효 ${ttl}, 바꾼 서명 ${t}"; fi
+  if grep -q '"payload"' "${W}/manifest-resp.json"; then
+    # 실제 앱 코드(v11): 목록을 응답에 바로 담는다. 서명 URL은 GET /files로 v11_check.sh가 본다
+    cp "${W}/manifest-resp.json" "${W}/manifest.json"
+    result "S3 서명 URL" SKIP "앱 코드가 v11 형식이다. make precheck-v11이 본다"
+  else
+    url=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_url"])' "${W}/manifest-resp.json" 2>/dev/null)
+    ttl=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["expires_in"])' "${W}/manifest-resp.json" 2>/dev/null)
+    m=$(curl -s -o "${W}/manifest.json" -w '%{http_code}' "$url")
+    t=$(curl -s -o /dev/null -w '%{http_code}' "${url/X-Amz-Signature=/X-Amz-Signature=0}")
+    if [ "$m" = "200" ] && [ "$ttl" = "300" ] && [ "$t" = "403" ]; then result "S3 서명 URL" PASS "200, 300초, 서명을 바꾸면 403"
+    else result "S3 서명 URL" FAIL "받기 ${m}, 유효 ${ttl}, 바꾼 서명 ${t}"; fi
+  fi
   "$PY" - "${W}/manifest.json" "$W" <<'PYEOF'
 import base64, json, sys
 env = json.load(open(sys.argv[1]))
 d = sys.argv[2]
 open(f"{d}/payload.bin", "wb").write(base64.b64decode(env["payload"]))
-open(f"{d}/sig.der", "wb").write(base64.b64decode(env["signature"]))
+open(f"{d}/sig.der", "wb").write(base64.b64decode(env["signature"]["value"]))
 bad = bytearray(base64.b64decode(env["payload"])); bad[-2:-1] = b"9"
 open(f"{d}/payload-bad.bin", "wb").write(bytes(bad))
 PYEOF

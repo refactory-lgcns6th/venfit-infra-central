@@ -44,7 +44,24 @@ venfit-infra-customer 사전 점검과 **같은 계정, 같은 IAM 사용자**�
 | 서명 검증(공개 키) | `kms get-public-key` → PEM, 노트북 `openssl`로 검증. payload를 바꾸면 실패해야 통과 | 키 사양 `ECC_NIST_P256`, 봉투의 `payload`·`signature` |
 | 수집 스케줄·예산 | 스케줄 상태(사전 점검은 DISABLED), 예산 있음 | |
 
-- 시험 매니페스트 형식은 CENTRAL `contracts/bundle-manifest.md` 초안 v0의 봉투다. 서명은 `MessageType = RAW`로 payload를 넘긴다(KMS가 SHA-256을 계산하므로 다이제스트를 넘긴 것과 같은 서명).
+## 배포 API v11 확인 (`make precheck-v11`)
+
+`precheck-verify` 다음에 돌린다. 1분 안쪽이다. **venfit-central의 실제 배포 API 코드가 올라간 뒤에만** API 항목을 볼 수 있다. 자리 채움 코드가 떠 있으면 그 항목은 SKIP이고, 확인한 것으로 치지 않는다.
+
+| 항목 | 통과 기준 |
+|---|---|
+| Lambda가 VPC 밖 | `VpcConfig`가 비어 있다 |
+| 서명 키 | `ECC_NIST_P256`, `SIGN_VERIFY` |
+| manifest 서명 | KMS 공개 키로 확인되고(ECDSA, DER), payload를 바꾸면 실패 |
+| `GET /files` | 목록에 있는 키는 200·300초·해시 일치, 없는 키는 403 |
+| 신호 | 같은 신호 두 번 → S3 파일 두 개, 경로에 고객사 ID 없음, `spec: []` 202, `signals: []` 400 |
+| 동의 | 같은 내용 두 번 → 202와 같은 `status`, 같은 `request_id`에 다른 내용 → 409 |
+
+동의 요청의 본문 항목은 아직 정해지지 않았다. 정해지면 `CONSENT_A`, `CONSENT_B`(`REQUEST_ID` 자리에 값이 들어간다)로 바꿔 넣거나 스크립트 기본값을 고친다.
+
+## 그 밖
+
+- 시험 매니페스트 형식은 README "배포 묶음 목록 `manifest.json` 형식 v2"다. 서명은 `MessageType = RAW`로 payload를 넘긴다(KMS가 SHA-256을 계산하므로 다이제스트를 넘긴 것과 같은 서명).
 - 시험용 고객사 키·API 주소·공개 키는 `precheck-results/<환경>/link.env`, `bundle-signing.pem`에 남는다(커밋하지 않음).
 
 ## 연결 시험 입력 (1/12 주 첫날)
