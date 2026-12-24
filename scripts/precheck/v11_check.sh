@@ -78,12 +78,14 @@ if [ "$c" = "403" ]; then result "${API_ITEMS[2]}" PASS "403"; else result "${AP
 month=$("$PY" -c 'import datetime as d; print((d.date.today().replace(day=1) - d.timedelta(days=1)).strftime("%Y-%m"))')
 body() { printf '{"signals":[{"business_no":"1234567890","item_name":"SUS 볼트 M8","spec":%s,"evidence":"goods_received","base_month":"%s"}]}' "$1" "$month" > "${W}/$2"; }
 body '[{"axis":"나사 지름","value":"8","unit":"mm"}]' signal.json; body '[]' nospec.json; echo '{"signals":[]}' > "${W}/empty.json"
-keys() { aws s3api list-objects-v2 --bucket "$BUNDLE" --prefix signals/ --query 'Contents[].Key' --output text | tr '\t' '\n' | grep -c .; }
+# 이번에 새로 생긴 파일만 본다(30_verify의 자리 채움 코드가 남긴 옛 파일은 경로에 고객사 ID가 있다). 비어 있으면 None이 나온다
+keys() { aws s3api list-objects-v2 --bucket "$BUNDLE" --prefix signals/ --query 'Contents[].Key' --output text | tr -d '\r' | tr '\t' '\n' | grep -v -e '^None$' -e '^$' | LC_ALL=C sort > "${W}/$1"; }
 post() { call "$1" "$2" -X POST --data-binary "@${W}/$3"; }
-n0=$(keys); a=$(post s1.json /signals signal.json); b=$(post s2.json /signals signal.json); n1=$(keys)
-leak=$(aws s3 ls --recursive "s3://${BUNDLE}/signals/" | grep -c "/${CID}/")
-if [ "$a$b" = "202202" ] && [ $((n1 - n0)) -eq 2 ] && [ "$leak" = "0" ]; then result "${API_ITEMS[3]}" PASS "파일 ${n0} → ${n1}, 경로에 고객사 ID 없음"
-else result "${API_ITEMS[3]}" FAIL "응답 ${a}·${b}, 파일 ${n0} → ${n1}, 고객사 ID가 든 경로 ${leak}개(자리 채움 코드가 남긴 것일 수 있다)"; fi
+keys keys0.txt; a=$(post s1.json /signals signal.json); b=$(post s2.json /signals signal.json); keys keys1.txt
+LC_ALL=C comm -13 "${W}/keys0.txt" "${W}/keys1.txt" > "${W}/keys-new.txt"; new=$(grep -c . "${W}/keys-new.txt")
+leak=$(grep -cF "/${CID}/" "${W}/keys-new.txt")
+if [ "$a$b" = "202202" ] && [ "$new" -eq 2 ] && [ "$leak" = "0" ]; then result "${API_ITEMS[3]}" PASS "새 파일 ${new}개, 경로에 고객사 ID 없음"
+else result "${API_ITEMS[3]}" FAIL "응답 ${a}·${b}, 새 파일 ${new}개, 그중 고객사 ID가 든 경로 ${leak}개"; fi
 a=$(post s3.json /signals nospec.json); b=$(post s4.json /signals empty.json)
 if [ "$a" = "202" ] && [ "$b" = "400" ]; then result "${API_ITEMS[4]}" PASS "202, 400"; else result "${API_ITEMS[4]}" FAIL "spec [] ${a}, signals [] ${b}"; fi
 

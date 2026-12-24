@@ -134,6 +134,40 @@ tf_out_key() {
   terraform -chdir="$REPO_ROOT" output -json "$1" | "$PY" -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$2"
 }
 
+# ---------- 운영과 사전 점검 나누기 ----------
+# 사전 점검과 운영이 같은 계정을 쓴다. 운영 bootstrap이 만든 state 버킷(venfit-central-tfstate-*)과
+# GitHub 역할(venfit-central-github-*)은 사전 점검이 만들지도, 쓰지도, 지우라고 안내하지도 않는다.
+prod_state_bucket() { printf '%s-tfstate-%s' "$NAME_PREFIX" "$ACCOUNT_ID"; }
+precheck_state_bucket() { printf '%s-precheck-tfstate-%s' "$NAME_PREFIX" "$ACCOUNT_ID"; }
+
+# bootstrap에 넘기는 사전 점검 값(10_bootstrap, 99_leftovers가 같이 쓴다)
+# shellcheck disable=SC2034
+PRECHECK_BOOT_VARS=(-var create_github_roles=false -var state_bucket_label=precheck-tfstate)
+
+# backend.precheck.hcl이 사전 점검 버킷을 가리키는지 본다. 아니면 멈춘다(옛 파일은 운영 버킷·운영 키를 가리킨다).
+require_precheck_backend() {
+  [ "$ENV_NAME" = "precheck" ] || return 0
+  local want; want=$(precheck_state_bucket)
+  if [ "$DRY_RUN" -eq 1 ]; then echo "[dry-run] ${BACKEND_FILE}의 bucket이 ${want}인지 확인"; return 0; fi
+  grep -Eq "^[[:space:]]*bucket[[:space:]]*=[[:space:]]*\"${want}\"[[:space:]]*$" "${REPO_ROOT}/${BACKEND_FILE}" 2>/dev/null || {
+    echo "${BACKEND_FILE}이 없거나 사전 점검 state 버킷(${want})을 가리키지 않는다. 10_bootstrap.sh를 먼저 돌린다." >&2; exit 1; }
+}
+
+# 운영 중앙이 이 계정에 떠 있으면 멈춘다. 본체 자원 이름(venfit-central-*)이 같아 섞인다.
+# 운영 state의 자원 개수만 센다(내용은 출력하지 않는다). 확인하지 못해도 멈춘다.
+require_no_prod_stack() {
+  [ "$ENV_NAME" = "precheck" ] || return 0
+  local b key="central/terraform.tfstate" out n
+  b=$(prod_state_bucket)
+  if [ "$DRY_RUN" -eq 1 ]; then echo "[dry-run] s3://${b}/${key}에 운영 자원이 없는지 확인"; return 0; fi
+  if ! out=$(aws s3api head-object --bucket "$b" --key "$key" --query ContentLength --output text 2>&1); then
+    case "$out" in *"(404)"*) return 0 ;; esac
+    echo "운영 state를 확인하지 못했다: ${out}" >&2; exit 1
+  fi
+  n=$(aws s3 cp "s3://${b}/${key}" - | "$PY" -c 'import json,sys; print(sum(r.get("mode")=="managed" for r in json.load(sys.stdin)["resources"]))') || n=""
+  [ "$n" = "0" ] || { echo "운영 중앙이 이 계정에 떠 있다(자원 ${n:-확인 실패}). 이름이 같아 사전 점검을 할 수 없다." >&2; exit 1; }
+}
+
 # 프로필과 계정 ID를 보여 주고 확인을 받는다
 confirm_account() {
   if [ "$DRY_RUN" -eq 1 ]; then
