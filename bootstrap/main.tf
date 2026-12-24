@@ -57,6 +57,17 @@ variable "name" {
   default = "venfit-central"
 }
 
+variable "state_bucket_label" {
+  description = "state 버킷 이름 가운데 부분(<name>-<label>-<계정 ID>). 사전 점검은 precheck-tfstate를 넘겨 운영 버킷과 나눈다"
+  type        = string
+  default     = "tfstate"
+
+  validation {
+    condition     = contains(["tfstate", "precheck-tfstate"], var.state_bucket_label)
+    error_message = "tfstate(운영) 또는 precheck-tfstate(사전 점검)만 쓴다."
+  }
+}
+
 variable "create_github_roles" {
   description = "GitHub OIDC 공급자와 plan·apply 역할을 만들지. 사전 점검처럼 노트북에서만 apply 하는 계정이면 false(state 버킷만)"
   type        = bool
@@ -81,7 +92,7 @@ data "aws_caller_identity" "current" {}
 
 # ---------- state 버킷 ----------
 resource "aws_s3_bucket" "tfstate" {
-  bucket = "${var.name}-tfstate-${data.aws_caller_identity.current.account_id}"
+  bucket = "${var.name}-${var.state_bucket_label}-${data.aws_caller_identity.current.account_id}"
   lifecycle {
     prevent_destroy = true
   }

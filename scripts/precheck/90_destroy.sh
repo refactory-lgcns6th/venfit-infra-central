@@ -19,6 +19,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
   done
 fi
 require_wipe_values
+require_precheck_backend
 confirm "환경 ${ENV_NAME}의 중앙 자원을 모두 지운다. 되돌릴 수 없다."
 
 log "1) 사전 점검 작업 정의(${NAME_PREFIX}-precheck) 정리"

@@ -8,12 +8,12 @@ venfit-infra-customer 사전 점검과 **같은 계정, 같은 IAM 사용자**�
 |---|---|---|---|
 | 09:41 | venfit-infra-customer | `make precheck-preflight` → `bootstrap` → `apply` → `verify` → `permissions` → `destroy` → `leftovers` | 고객사 만들기·확인·권한 목록·지우기(12/20: apply 16분, verify 30분, 지우기 17분) |
 | 11:05 | venfit-infra-central | `make precheck-preflight` | 고객사 leftovers가 끝난 뒤 시작. 도구, VPC 한도(지금 VPC + 중앙 1개), Fargate·Lambda 한도(조회만) |
-| 11:05 | venfit-infra-central | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**(`create_precheck_trail=true`), 그다음 state 버킷(`create_github_roles=false`), `backend.precheck.hcl` |
+| 11:05 | venfit-infra-central | `make precheck-bootstrap` | **사전 점검 추적·Access Analyzer 역할 먼저**(`create_precheck_trail=true`), 그다음 사전 점검 전용 state 버킷(`create_github_roles=false`), `backend.precheck.hcl` |
 | 11:06 | venfit-infra-central | `make precheck-apply` | apply → 다시 plan(변경 0). 12/20: 56개 8분(RDS가 가장 오래 걸린다) |
 | 11:14 | venfit-infra-central | `make precheck-verify` | 아래 확인 표 |
 | 11:25 | venfit-infra-central | `make precheck-permissions` | 실제 쓴 권한 뽑기. bootstrap이 만든 추적·역할을 쓴다(입력 값 없음, 지우기 전에) |
 | 11:31 | venfit-infra-central | `make precheck-destroy` → `make precheck-leftovers` | 지우고 남은 자원 찾기. leftovers가 사전 점검 추적·역할도 지운다. 12/20: destroy 57개 2분 |
-| 11:40 | 두 레포 | state 버킷 | leftovers가 알려 준 명령으로 사람이 지운다 |
+| 11:40 | 두 레포 | 사전 점검 state 버킷 | leftovers가 알려 준 명령으로 사람이 지운다. 운영 버킷(`venfit-central-tfstate-*`)은 지우지 않는다 |
 
 연결 시험(venfit-infra-customer `make precheck-link`)은 사전 점검에서 하지 않는다. 1/12 주 첫날 실제 구성(이 레포의 운영 계정 ↔ 고객사 교육용 계정)에서 한다. 그 전에 운영 계정에서 `make precheck-verify ENV=prod`를 돌려 `precheck-results/prod/link.env`를 만든다(아래 "연결 시험 입력").
 
@@ -54,7 +54,7 @@ venfit-infra-customer 사전 점검과 **같은 계정, 같은 IAM 사용자**�
 | 서명 키 | `ECC_NIST_P256`, `SIGN_VERIFY` |
 | manifest 서명 | KMS 공개 키로 확인되고(ECDSA, DER), payload를 바꾸면 실패 |
 | `GET /files` | 목록에 있는 키는 200·300초·해시 일치, 없는 키는 403 |
-| 신호 | 같은 신호 두 번 → S3 파일 두 개, 경로에 고객사 ID 없음, `spec: []` 202, `signals: []` 400 |
+| 신호 | 같은 신호 두 번 → 새 S3 파일 두 개(전에 있던 파일은 보지 않는다), 경로에 고객사 ID 없음, `spec: []` 202, `signals: []` 400 |
 | 동의 | 같은 내용 두 번 → 202와 같은 `status`, 같은 `request_id`에 다른 내용 → 409 |
 
 동의 요청의 본문은 `request_id`(UUID), `action`(`GRANT`·`REVOKE`), `requested_at`이다. 같은 내용을 두 번 보내야 하므로 `requested_at`은 고정값을 쓴다. 다른 본문으로 시험하려면 `CONSENT_A`, `CONSENT_B`(`REQUEST_ID` 자리에 UUID가 들어간다)를 바꿔 넣는다.
@@ -83,9 +83,12 @@ venfit-infra-customer 사전 점검과 **같은 계정, 같은 IAM 사용자**�
 - `20_apply`·`90_destroy`가 위 지우기 값이 정확히 들어 있는지 보고, 없으면 멈춘다. 특히 `secret_recovery_window_days = 0`이 apply 때 들어가 있어야 한다(지울 때는 state의 값을 쓴다). 0이 아니면 비밀 값 `venfit-central/public-api-keys`·`customer-keys`가 30일 삭제 대기로 남아, 이 계정을 운영 계정으로 다시 쓸 때(1/12 전) 같은 이름으로 만들 수 없다.
 - `90_destroy`는 destroy 뒤 `venfit-central/`로 시작하는 삭제 대기 비밀 값을 바로 지운다(복구 없이). RDS가 만든 비밀 값(`rds!db-…`)은 이름이 매번 달라 충돌하지 않는다.
 - 서명 KMS 키는 7일(최소) 삭제 대기로 남는다. 별칭(`alias/venfit-central-bundle-signing`)은 destroy 때 바로 지워지므로 새 키에 같은 별칭을 붙일 수 있다. 삭제 대기 키는 별칭이 없어 충돌하지 않는다.
-- state 버킷 이름(`venfit-central-tfstate-<계정 ID>`)은 사전 점검과 운영이 같다. 사전 점검 마지막에 지우지 않으면 운영 bootstrap이 같은 이름 버킷을 만들다 실패한다.
+- **운영과 사전 점검의 state 버킷은 다르다.** 사전 점검은 `venfit-central-precheck-tfstate-<계정 ID>`, 운영은 `venfit-central-tfstate-<계정 ID>`다. 운영 버킷과 `venfit-central-github-*` 역할은 운영이 쓰므로 **지우지 않는다**. `99_leftovers.sh`도 사전 점검에서는 이 둘을 남은 자원으로 세지 않는다.
+- 옛 사전 점검이 남긴 로컬 state에 운영 버킷 이름이 들어 있으면 `10_bootstrap.sh`가 로컬 목록에서만 뺀다. AWS의 버킷은 그대로다.
+- `backend.precheck.hcl`이 사전 점검 버킷을 가리키지 않으면 `20_apply`·`90_destroy`가 멈춘다. `10_bootstrap`을 돌리면 새로 만든다.
+- 운영 중앙이 이 계정에 떠 있으면 `10_bootstrap`·`20_apply`·`99_leftovers`가 멈춘다. 본체 자원 이름이 같기 때문이다.
 - `99_leftovers.sh`는 먼저 bootstrap을 `create_precheck_trail=false`로 다시 apply해 사전 점검 추적·역할을 지운다(추적 버킷은 로그와 함께).
-- state 버킷은 `prevent_destroy`라 스크립트가 지우지 않는다. 마지막에 `99_leftovers.sh`가 알려 주는 명령으로 사람이 지운다.
+- 사전 점검 state 버킷은 `prevent_destroy`라 스크립트가 지우지 않는다. 마지막에 `99_leftovers.sh`가 알려 주는 명령으로 사람이 지운다.
 
 ## 미리 할 일
 
