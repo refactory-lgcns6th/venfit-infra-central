@@ -2,8 +2,7 @@
 # bundle : 고객사에 내려줄 Parquet 배포 묶음 (스냅샷 + 변경분 + 서명)
 #          signals/<customer_ref>/<받은 날>/ 에는 고객사가 올린 승인 신호를 둔다. 1년 뒤 삭제(고객사 감사 로그와 같음)
 #          consent/<request_id>.json 에는 동의·철회 기록을 둔다. 증빙이라 지우는 규칙을 두지 않는다
-#          graph/ 에는 고객사 Neo4j 사본용 기준 덤프·변경분·graph/manifest.json, schema/ 에는 스펙별 스키마 JSON을 둔다.
-#          다른 묶음 파일과 같이 manifest에 넣어 서명한다
+#          vendor/, graph/, term_embedding/, schema/ 에는 묶음 파일을 두고 서명한 manifest.json 하나로 묶는다(README "manifest.json 형식 v2")
 locals {
   buckets = {
     raw    = "${local.name}-raw-${local.account_id}"

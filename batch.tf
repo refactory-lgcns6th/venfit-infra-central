@@ -118,7 +118,7 @@ resource "aws_ecs_task_definition" "collector" {
         { name = "EMBEDDING_MODEL_ID", value = var.embedding_model_id },
         { name = "EMBEDDING_DIMENSIONS", value = tostring(var.embedding_dimensions) },
         { name = "SPEC_LLM_DAILY_CALL_LIMIT", value = tostring(var.spec_llm_daily_call_limit) },
-        # 그래프 묶음(기준 덤프·변경분·graph/manifest.json)과 스펙별 스키마 JSON. bundle 버킷, 같은 KMS 서명 범위(manifest)
+        # 그래프 묶음(기준 덤프·변경분)과 스펙별 스키마 JSON. bundle 버킷에 두고 manifest.json 하나로 서명한다
         { name = "GRAPH_PREFIX", value = "graph/" },
         { name = "SCHEMA_PREFIX", value = "schema/" },
       ],
