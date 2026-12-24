@@ -82,7 +82,7 @@ variable "force_destroy_data" {
 
 # ---------- 수집 배치 ----------
 variable "signal_min_customers" {
-  description = "신호를 supply_summary로 배포할 때 필요한, 현재 동의한 서로 다른 고객사 수. 이 수 이상이면 사람의 공개 승인 없이 배포하고, 적어지면 다음 변경분에서 지운다. 배치 환경 변수 SIGNAL_MIN_CUSTOMERS로 넘긴다"
+  description = "신호를 supply_summary로 배포할 때 필요한, 현재 동의한 서로 다른 고객사 수. 이 수 이상이면 사람의 공개 승인 없이 배포하고, 적어지면 다음 변경분에서 지운다. 배치 환경 변수 SIGNAL_MIN_CUSTOMERS로 넘긴다. 실제 배포 기준은 중앙 DB 뷰가 3으로 정한다. 이 값만 바꿔서는 배포 기준이 바뀌지 않는다"
   type        = number
   default     = 3
 
