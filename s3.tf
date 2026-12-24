@@ -1,6 +1,7 @@
 # raw    : 크롤링·공공데이터 원문 (업체 x URL 최신본 + 직전본 30일)
 # bundle : 고객사에 내려줄 Parquet 배포 묶음 (스냅샷 + 변경분 + 서명)
-#          signals/<고객사ID>/<받은 날>/ 에는 고객사가 올린 승인 신호를 둔다. 1년 뒤 삭제(고객사 감사 로그와 같음)
+#          signals/<customer_ref>/<받은 날>/ 에는 고객사가 올린 승인 신호를 둔다. 1년 뒤 삭제(고객사 감사 로그와 같음)
+#          consent/<request_id>.json 에는 동의·철회 기록을 둔다. 증빙이라 지우는 규칙을 두지 않는다
 #          graph/ 에는 고객사 Neo4j 사본용 기준 덤프·변경분·graph/manifest.json, schema/ 에는 스펙별 스키마 JSON을 둔다.
 #          다른 묶음 파일과 같이 manifest에 넣어 서명한다
 locals {
@@ -88,7 +89,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "bundle" {
     id     = "expire-signals"
     status = "Enabled"
     filter {
-      prefix = "signals/" # 중복을 막는 표식 signals/_ids/ 도 함께 1년
+      prefix = "signals/"
     }
     expiration {
       days = 365

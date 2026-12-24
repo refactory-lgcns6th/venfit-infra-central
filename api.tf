@@ -1,8 +1,9 @@
 # 배포 API: 고객사 동기화 작업(mirror)이 부른다.
-#   GET  /manifest : 고객사 키 확인 -> 짧게 유효한 S3 서명 URL. 묶음 파일 자체는 S3에서 받는다.
-#   POST /signals  : 관리자가 승인한 신호(사업자번호, 표준 품목 개념, 규격, 근거 유형, 기준 월)만 받아
-#                    bundle 버킷 signals/<고객사ID>/<받은 날>/ 에 쓴다(같은 신호 ID는 한 번만). 쓰기 권한은 이 접두사뿐이다.
-# VPC 밖에 둔다(S3 서명만 하면 되므로 NAT 필요 없음).
+#   GET  /manifest : 고객사 키 확인 -> 서명된 배포 묶음 목록
+#   GET  /files    : 목록에 있는 파일의 5분짜리 S3 서명 URL
+#   POST /signals  : 관리자가 승인한 신호를 bundle 버킷 signals/<customer_ref>/<받은 날>/ 에 쓴다
+#   POST /consent  : 동의·철회를 consent/ 에 쓴다. 형식은 README "배포 API 경로"
+# VPC 밖에 두고 S3에만 쓴다(작업 지시 v11). 중앙 DB에는 수집 배치가 넣는다. 묶음 서명(kms:Sign)도 배치만 한다.
 # 실제 코드는 venfit-central의 api/에 두고, 그 CI가 함수 코드를 갱신한다(역할: bootstrap/app_deploy.tf. 함수 이름을 바꾸면 거기도 바꾼다).
 # 여기 lambda/ 폴더의 코드는 처음 만들 때 넣는 자리 채움용이다.
 data "archive_file" "distribution_api" {
@@ -32,25 +33,28 @@ resource "aws_iam_role_policy_attachment" "distribution_api_logs" {
 }
 
 data "aws_iam_policy_document" "distribution_api" {
+  # 묶음은 읽기만. signals/ 는 읽지 못한다. 목록 조회(ListBucket)가 없어 없는 파일도 404가 아니라 403으로 보인다
   statement {
-    sid       = "PresignBundles"
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.this["bundle"].arn}/*"]
+    sid     = "ReadBundles"
+    actions = ["s3:GetObject"]
+    resources = [for p in ["manifest.json", "vendor/*", "graph/*", "schema/*", "term_embedding/*"] :
+    "${aws_s3_bucket.this["bundle"].arn}/${p}"]
   }
   statement {
-    sid       = "ListBundles"
-    actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.this["bundle"].arn]
-  }
-  statement {
-    sid       = "WriteSignalsOnly"
+    sid       = "WriteSignalsAndConsent"
     actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.this["bundle"].arn}/signals/*"]
+    resources = [for p in ["signals/*", "consent/*"] : "${aws_s3_bucket.this["bundle"].arn}/${p}"]
+  }
+  # 같은 request_id가 다시 오면 저장된 내용과 비교해 같은 결과(202)나 409를 준다
+  statement {
+    sid       = "CompareConsent"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.this["bundle"].arn}/consent/*"]
   }
   statement {
-    sid       = "ReadCustomerKeys"
+    sid       = "ReadCustomerSecrets"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.customer_keys.arn]
+    resources = [aws_secretsmanager_secret.customer_keys.arn, aws_secretsmanager_secret.customer_ref_hmac.arn]
   }
 }
 
@@ -79,11 +83,13 @@ resource "aws_lambda_function" "distribution_api" {
 
   environment {
     variables = {
-      BUNDLE_BUCKET        = aws_s3_bucket.this["bundle"].bucket
-      CUSTOMER_KEYS_SECRET = aws_secretsmanager_secret.customer_keys.arn
-      URL_TTL_SECONDS      = "300"
-      SIGNING_KEY_ID       = aws_kms_key.bundle_signing.arn
-      SIGNALS_PREFIX       = "signals/"
+      BUNDLE_BUCKET            = aws_s3_bucket.this["bundle"].bucket
+      CUSTOMER_KEYS_SECRET     = aws_secretsmanager_secret.customer_keys.arn
+      CUSTOMER_REF_HMAC_SECRET = aws_secretsmanager_secret.customer_ref_hmac.arn
+      URL_TTL_SECONDS          = "300"
+      SIGNING_KEY_ID           = aws_kms_key.bundle_signing.arn
+      SIGNALS_PREFIX           = "signals/"
+      CONSENT_PREFIX           = "consent/"
     }
   }
 

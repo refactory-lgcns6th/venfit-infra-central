@@ -39,8 +39,8 @@ venfit-infra-customer 사전 점검과 **같은 계정, 같은 IAM 사용자**�
 | 배포 API 인증 | 키 없음·틀린 키 → 401 | Lambda 로그 `/aws/lambda/venfit-central-distribution-api`. 모든 요청이 403 "requires both"면 함수 URL의 `lambda:InvokeFunction` 권한(`aws_lambda_permission.distribution_api_via_url`, 12/20) |
 | 배포 API GET /manifest | 시험 고객사 키(`customer-keys`에 해시만 더한다, 기존 키는 그대로) → 200 | 비밀 값 `customer-keys` 형식 `{고객사ID: sha256(키)}` |
 | 신호 금지 필드 거부 | `unit_price`가 섞인 신호 → 400 | `handler.py` 금지 필드 |
-| 신호 받기 | 신호 1건 → 202, `signals/<고객사ID>/<받은 날>/`에 저장. 두 번 보내도 한 번만, 거부한 신호(`unit_price`)는 저장 안 됨 | Lambda 역할 `WriteSignalsOnly` |
-| S3 서명 URL | 받은 URL로 200, 유효 300초, 서명을 바꾸면 403 | Lambda 역할 `PresignBundles`. 400 "region is wrong"이면 서명 URL을 전역 엔드포인트로 만든 것(리전 엔드포인트 클라이언트로, 12/20) |
+| 신호 받기 | 신호 1건 → 202, `signals/` 아래에 저장. 두 번 보내면 파일 두 개, 거부한 신호(`unit_price`)는 저장 안 됨 | Lambda 역할 `WriteSignalsAndConsent` |
+| S3 서명 URL | 받은 URL로 200, 유효 300초, 서명을 바꾸면 403 | Lambda 역할 `ReadBundles`. 400 "region is wrong"이면 서명 URL을 전역 엔드포인트로 만든 것(리전 엔드포인트 클라이언트로, 12/20) |
 | 서명 검증(공개 키) | `kms get-public-key` → PEM, 노트북 `openssl`로 검증. payload를 바꾸면 실패해야 통과 | 키 사양 `ECC_NIST_P256`, 봉투의 `payload`·`signature` |
 | 수집 스케줄·예산 | 스케줄 상태(사전 점검은 DISABLED), 예산 있음 | |
 

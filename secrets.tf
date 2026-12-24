@@ -14,3 +14,23 @@ resource "aws_secretsmanager_secret" "customer_keys" {
 
   recovery_window_in_days = var.secret_recovery_window_days
 }
+
+# 신호를 저장할 때 고객사 ID 대신 쓰는 가명(customer_ref)의 HMAC 키(작업 지시 v11). 배포 API Lambda만 읽고 밖으로 내보내지 않는다.
+# 바꾸지 않는다(교체 일정 없음): 바꾸면 같은 고객사가 다른 고객사로 보여 "서로 다른 고객사 3곳" 판정이 틀린다.
+# 값은 Terraform이 만들어 state에도 남는다(state 버킷은 암호화·비공개). 출력하지 않는다.
+resource "random_password" "customer_ref_hmac" {
+  length  = 64
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "customer_ref_hmac" {
+  name        = "${local.name}/customer-ref-hmac"
+  description = "신호의 고객사 가명(customer_ref)을 만드는 HMAC 키. 바꾸지 않는다"
+
+  recovery_window_in_days = var.secret_recovery_window_days
+}
+
+resource "aws_secretsmanager_secret_version" "customer_ref_hmac" {
+  secret_id     = aws_secretsmanager_secret.customer_ref_hmac.id
+  secret_string = random_password.customer_ref_hmac.result
+}

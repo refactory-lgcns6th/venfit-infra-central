@@ -9,11 +9,11 @@
 |---|---|---|
 | `network.tf` | VPC, 퍼블릭 서브넷(수집 배치), 프라이빗 서브넷(DB), 보안 그룹 | NAT 없음 |
 | `rds.tf` | PostgreSQL 16.16, db.t4g.micro, 단일 AZ | `enable_central_db`(기본 true)로 끌 수 있음. 비밀번호는 RDS가 Secrets Manager에 자동 생성 |
-| `s3.tf` | `raw`(크롤링·공공데이터 원문), `bundle`(Parquet 배포 묶음, `signals/<고객사ID>/` 신호) | 퍼블릭 차단, 암호화, 직전본 30일, 신호 1년 |
+| `s3.tf` | `raw`(크롤링·공공데이터 원문), `bundle`(Parquet 배포 묶음, `signals/<customer_ref>/` 신호, `consent/` 동의 기록) | 퍼블릭 차단, 암호화, 직전본 30일, 신호 1년, 동의 기록은 안 지움 |
 | `ecr.tf` | 수집 배치 이미지 저장소 | 최근 10개만 보관 |
 | `batch.tf` | ECS Fargate 작업 + EventBridge Scheduler(매일 03:00 KST) | 같은 작업으로 `migrate`도 실행 |
-| `api.tf` | 배포 API(Lambda 함수 URL) | 고객사 키 확인 → S3 서명 URL, 신호 받기. VPC 밖 |
-| `secrets.tf` | 공공 API 키, 고객사 키 자리 | 값은 코드에 넣지 않음 |
+| `api.tf` | 배포 API(Lambda 함수 URL) | 고객사 키 확인 → 묶음 목록·파일 URL, 신호·동의 받기. VPC 밖, S3에만 씀 |
+| `secrets.tf` | 공공 API 키, 고객사 키 자리, 고객사 가명 키(`customer-ref-hmac`) | 앞의 둘은 값을 코드에 넣지 않음. 가명 키는 Terraform이 만들고 바꾸지 않음 |
 | `bedrock.tf` | 배치의 Bedrock 호출 권한(스펙 분해·스키마 생성 Claude Haiku 5.5와 대체 모델 GPT-6 Luna는 Global 추론 프로필만, 정의 임베딩 Titan Text Embeddings V2 1024차원은 서울 리전 안) | 하루 호출 상한 `spec_llm_daily_call_limit`(기본 500). 중앙 계정에서도 모델 사용 신청 필요 |
 | `neo4j.tf` | 중앙 Neo4j(부품 스펙 그래프 원본): EC2 t4g.medium 1대, 시작·중지 스케줄, 주 1회 스냅샷 2개 | 매일 02:30~05:30만 켬. 비공개 서브넷, 공인 IP 없음, 접속은 SSM만. `enable_central_neo4j`로 끌 수 있음 |
 | `kms.tf` | 배포 묶음 서명 키 (KMS 비대칭, ECC_NIST_P256) | 배치는 서명만, 배포 API는 공개키 읽기만 |
@@ -33,18 +33,22 @@
 
 모든 요청에 헤더 `x-customer-id`, `x-customer-key`가 필요하다.
 
-| 경로 | 하는 일 |
-|---|---|
-| `GET /manifest` | 변경분 받기. 5분짜리 S3 서명 URL을 돌려준다 |
-| `POST /signals` | 관리자가 승인한 신호 올리기 (아래 형식) |
+작업 지시 v11의 형식이다. 구현은 `venfit-central`의 `api/`가 맡는다. 이 레포의 `lambda/distribution_api/`는 자리 채움 코드라 이 형식을 모두 갖추지 않는다.
 
-신호 형식 (아키텍처 v2.2, 작업 지시 v10). 신호 하나는 다섯 필드와 신호 ID다.
+| 경로 | 하는 일 | 응답 |
+|---|---|---|
+| `GET /manifest` | 서명된 배포 묶음 목록 | 200 `{"payload": "<base64>", "signature": {"alg", "key_id", "value"}}` ("manifest 형식") |
+| `GET /files?key=<키>` | 목록에 **있는** 파일의 서명 URL | 200 `{"file_url": "...", "expires_in": 300}`. 목록에 없는 키는 403 |
+| `POST /signals` | 관리자가 승인한 신호 올리기 | 202 `{"received": <건수>}` |
+| `POST /consent` | 동의·철회 기록 | 202 `{"status": "GRANTED"}` 또는 `{"status": "REVOKED"}` |
+
+### `POST /signals`
 
 ```json
 {"signals": [{
   "business_no": "1234567890",
   "item_concept": "육각 볼트",
-  "spec": {"axis": "나사 지름", "value": "M8"},
+  "spec": [{"axis": "나사 지름", "value": "8", "unit": "mm"}, {"axis": "재질", "value": "SUS304"}],
   "evidence": "goods_received",
   "base_month": "2026-12"
 }]}
@@ -54,20 +58,39 @@
 |---|---|---|
 | `business_no` | 공급사 사업자번호 | 숫자 10자리(`-`는 지움) |
 | `item_concept` | 표준 품목 개념(용어집 기준) | 1~100자 |
-| `spec` | 표준 규격 축 + 값 | `axis`, `value` 각 1~100자 |
+| `spec` | 표준 규격 목록 | `[{axis, value, unit?}]`. `unit`을 안 보내면 `null`로 저장한다. 규격이 없으면 빈 목록 `[]` |
 | `evidence` | 근거 유형 | `goods_received`(입고 완료)만 |
 | `base_month` | 기준 월 | `YYYY-MM`, 이번 달까지 |
-| `signal_id` | 신호 ID | 위 다섯 필드의 sha256(소문자 64자리). 안 보내면 서버가 만든다. 내용과 다르면 거부 |
 
-`signal_id` 계산: 값의 앞뒤 공백과 사업자번호의 `-`를 지운 다섯 필드를 Python `json.dumps(신호, ensure_ascii=False, sort_keys=True)`로 적은 UTF-8 문자열의 sha256. `spec` 안의 키도 이름순이고, 구분자는 `, `와 `: `다.
-
+- `"signals": []`(빈 목록)는 400이다.
 - **금지 필드가 하나라도 있으면 요청 전체를 400으로 거부한다**: `customer_name`, `customer_id`, `internal_item_name`, `item_code`, `quantity`, `unit_price`, `due_date`, `transaction_date`, `po_number`(중첩된 곳까지 본다). 표에 없는 필드도 거부한다. 거부한 요청은 아무것도 저장하지 않는다.
-- **한 번만 저장**: 신호마다 `signals/<고객사ID>/<받은 날 yyyy-mm-dd, KST>/<신호 ID>.json` 하나를 만든다. 같은 고객사가 같은 신호를 다른 날 다시 보내도 처음 것만 남는다(표식 `signals/_ids/<고객사ID>/<신호 ID>`를 S3 조건부 쓰기로 먼저 만든다). 응답 `{"accepted": n, "stored": 새로 저장한 수, "duplicates": 이미 있던 수, "id": "<요청 해시>"}`.
-- 받은 신호는 **1년** 뒤 지운다(고객사 감사 로그와 같음). Lambda(VPC 밖)는 `signals/` 접두사에만 쓸 수 있다.
+- **저장**: 요청마다 `signals/<customer_ref>/<받은 날 yyyy-mm-dd, KST>/<요청 ID>.json` 하나. 같은 신호가 다시 와도 새 파일로 남긴다. 중복은 수집 배치가 셀 때 없앤다.
+- **`customer_ref`**: 고객사 ID를 비밀 값 `venfit-central/customer-ref-hmac`으로 HMAC한 가명이다. 고객사 ID는 S3 경로에도 본문에도 남기지 않는다. 키는 Lambda만 읽고 **바꾸지 않는다**(바꾸면 같은 고객사가 둘로 세어진다).
+- 받은 신호는 **1년** 뒤 지운다(고객사 감사 로그와 같음).
 - **경로 전체**: 고객사 동기화 작업이 거래 이력에서 신호를 뽑고 관리자가 승인한 것만 → `POST /signals` → S3 `signals/` → 배치가 읽어 중앙 RDS에 누적·판정 → 통과한 것만 다음 묶음에 넣는다.
-- **승격**: 수집 배치가 `signals/`를 읽어 (공급사, 품목, 규격)마다 **서로 다른 고객사 수가 `SIGNAL_MIN_CUSTOMERS`(변수 `signal_min_customers`, 기본 3) 이상일 때만** 승격한다. 같은 고객사의 중복은 저장할 때 이미 없앴다. 배치는 `signals/_ids/`(표식)를 건너뛴다.
-- **동의 철회**: 그 고객사의 신호를 빼고 다시 판정한다. `customer_keys`에서 고객사를 지우고(더 못 올림), `signals/<고객사ID>/`와 `signals/_ids/<고객사ID>/`를 지운 뒤 배치를 돌리면 남은 고객사만으로 다시 센다.
-- 테이블과 승격 로직은 CENTRAL 앱 레포가 맡는다. 이 레포는 S3 접두사, 권한, 환경 변수만 만든다.
+- **승격**: 수집 배치가 (공급사, 품목, 규격)마다 **서로 다른 `customer_ref` 수가 `SIGNAL_MIN_CUSTOMERS`(변수 `signal_min_customers`, 기본 3) 이상일 때만** 승격한다.
+
+### `POST /consent`
+
+- 본문에 고객사가 만든 `request_id`를 넣는다. `consent/<request_id>.json`에 **S3 조건부 쓰기**(`If-None-Match: *`)로 한 번만 저장하고, 서버가 받은 시각을 함께 적는다.
+- 같은 `request_id`가 다시 오면 내용을 비교한다. 같으면 처음 결과를 그대로 주고, 다르면 **409**다.
+- 증빙이라 지우는 규칙을 두지 않는다. 철회하면 배치가 그 고객사의 신호를 빼고 다시 판정한다.
+
+### 배포 API Lambda의 권한
+
+VPC 밖에 있고 S3에만 쓴다. 중앙 DB에는 접속하지 않는다.
+
+| 대상 | 할 수 있는 일 |
+|---|---|
+| `manifest.json`, `vendor/`, `graph/`, `schema/`, `term_embedding/` | 읽기(서명 URL 포함) |
+| `signals/` | 쓰기만 |
+| `consent/` | 쓰기, 읽기(409 비교) |
+| 비밀 값 `customer-keys`, `customer-ref-hmac` | 읽기 |
+| KMS 서명 키 | 공개 키 읽기만. 서명은 배치만 한다 |
+
+버킷 목록 조회 권한이 없어 S3에 없는 파일도 404가 아니라 403으로 보인다.
+
+- 테이블과 승격 로직은 `venfit-central`이 맡는다. 이 레포는 S3 접두사, 권한, 환경 변수만 만든다.
 
 #### 시험용 모의 고객사 키 (3곳 이상)
 
