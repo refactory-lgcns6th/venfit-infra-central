@@ -142,9 +142,10 @@ EOF
   if [ "$c2" = "200" ]; then result "배포 API GET /manifest" PASS "200"
   else result "배포 API GET /manifest" FAIL "${c2}: aws logs tail /aws/lambda/${NAME_PREFIX}-distribution-api (비밀 값 customer-keys 캐시는 새 실행 환경에서 다시 읽는다)"; fi
   month=$("$PY" -c 'import datetime as d; t=d.date.today().replace(day=1)-d.timedelta(days=1); print(t.strftime("%Y-%m"))')
-  # 자리 채움 코드는 spec이 객체 하나, 실제 코드(v11)는 목록이다. GET /manifest 응답으로 구분한다
+  # 자리 채움 코드는 spec이 객체 하나, 실제 코드는 목록이다. 자리 채움 코드에는 GET /files가 없어(404) 그것으로 구분한다
   spec='{"axis":"나사 지름","value":"M8"}'
-  if grep -q '"payload"' "${W}/manifest-resp.json"; then spec="[${spec}]"; fi
+  cf=$(code "${W}/files.json" "${API}/files?key=schema/not-in-manifest.json" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: ${CKEY}")
+  if [ "$cf" != "404" ]; then spec="[${spec}]"; fi
   sig1="{\"business_no\":\"1234567890\",\"item_name\":\"SUS 볼트 M8\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\"}"
   bad="{\"signals\":[{\"business_no\":\"1234567890\",\"item_name\":\"SUS 볼트 M8\",\"spec\":${spec},\"evidence\":\"goods_received\",\"base_month\":\"${month}\",\"unit_price\":1000}]}"
   c3=$(code "${W}/r3.json" -X POST "${API}/signals" -H "content-type: application/json" -H "x-customer-id: ${CUSTOMER_ID}" -H "x-customer-key: ${CKEY}" --data-binary "$bad")
@@ -175,18 +176,12 @@ if [ "$DRY_RUN" -eq 1 ]; then
 else
   aws kms get-public-key --key-id "$KEY_ARN" --query PublicKey --output text | "$PY" -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "${W}/pub.der"
   openssl pkey -pubin -inform DER -in "${W}/pub.der" -out "$PEM"
-  if grep -q '"payload"' "${W}/manifest-resp.json"; then
-    # 실제 앱 코드(v11): 목록을 응답에 바로 담는다. 서명 URL은 GET /files로 v11_check.sh가 본다
-    cp "${W}/manifest-resp.json" "${W}/manifest.json"
-    result "S3 서명 URL" SKIP "앱 코드가 v11 형식이다. make precheck-v11이 본다"
-  else
-    url=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_url"])' "${W}/manifest-resp.json" 2>/dev/null)
-    ttl=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["expires_in"])' "${W}/manifest-resp.json" 2>/dev/null)
-    m=$(curl -s -o "${W}/manifest.json" -w '%{http_code}' "$url")
-    t=$(curl -s -o /dev/null -w '%{http_code}' "${url/X-Amz-Signature=/X-Amz-Signature=0}")
-    if [ "$m" = "200" ] && [ "$ttl" = "300" ] && [ "$t" = "403" ]; then result "S3 서명 URL" PASS "200, 300초, 서명을 바꾸면 403"
-    else result "S3 서명 URL" FAIL "받기 ${m}, 유효 ${ttl}, 바꾼 서명 ${t}"; fi
-  fi
+  url=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_url"])' "${W}/manifest-resp.json" 2>/dev/null)
+  ttl=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["expires_in"])' "${W}/manifest-resp.json" 2>/dev/null)
+  m=$(curl -s -o "${W}/manifest.json" -w '%{http_code}' "$url")
+  t=$(curl -s -o /dev/null -w '%{http_code}' "${url/X-Amz-Signature=/X-Amz-Signature=0}")
+  if [ "$m" = "200" ] && [ "$ttl" = "300" ] && [ "$t" = "403" ]; then result "S3 서명 URL" PASS "200, 300초, 서명을 바꾸면 403"
+  else result "S3 서명 URL" FAIL "받기 ${m}, 유효 ${ttl}, 바꾼 서명 ${t}"; fi
   "$PY" - "${W}/manifest.json" "$W" <<'PYEOF'
 import base64, json, sys
 env = json.load(open(sys.argv[1]))

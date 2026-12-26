@@ -37,7 +37,7 @@
 
 | 경로 | 하는 일 | 응답 |
 |---|---|---|
-| `GET /manifest` | 서명된 배포 묶음 목록 | 200 `{"payload": "<base64>", "signature": {"alg", "key_id", "value"}}` ("manifest 형식") |
+| `GET /manifest` | 서명된 배포 묶음 목록(`manifest.json`)의 서명 URL | 200 `{"manifest_url": "...", "expires_in": 300}`. 받은 파일은 아래 "`manifest.json` 형식 v2" |
 | `GET /files?key=<키>` | 목록에 **있는** 파일의 서명 URL | 200 `{"file_url": "...", "expires_in": 300}`. 목록에 없는 키는 403 |
 | `POST /signals` | 관리자가 동의한 입고 신호 올리기 | 202 `{"received": <건수>}` |
 | `POST /signals/consent` | 신호 제공 동의·철회 기록 | 202 `{"status": "GRANTED"}` 또는 `{"status": "REVOKED"}` |

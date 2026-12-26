@@ -48,9 +48,12 @@ trap 'rm -f "${W}/headers"' EXIT
 call() { curl -s -m 20 -o "${W}/$1" -w '%{http_code}' -H "@${W}/headers" "${@:3}" "${API%/}$2"; }   # $1 결과 파일, $2 경로
 field() { "$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' "${W}/$1" "$2" 2>/dev/null; }
 
-c=$(call manifest.json /manifest)
+c=$(call manifest-resp.json /manifest)
 [ "$c" = "200" ] || { result "GET /manifest" FAIL "${c}"; finish; }
-if [ -z "$(field manifest.json payload)" ]; then skip_api "자리 채움 코드가 떠 있다. venfit-central 배포 뒤 다시 돌린다"; finish; fi
+nofile=$(call nofile.json "/files?key=schema/not-in-manifest.json")   # 자리 채움 코드에는 GET /files가 없어 404다
+if [ "$nofile" = "404" ]; then skip_api "자리 채움 코드가 떠 있다. venfit-central 배포 뒤 다시 돌린다"; finish; fi
+c=$(curl -s -m 20 -o "${W}/manifest.json" -w '%{http_code}' "$(field manifest-resp.json manifest_url)")
+[ "$c" = "200" ] || { result "manifest_url 받기" FAIL "${c}"; finish; }
 
 "$PY" - "$W" <<'PYEOF'
 import base64, json, sys
@@ -72,8 +75,7 @@ else result "${API_ITEMS[0]}" FAIL "alg ${alg}, 원본 ${good}, 바꾼 것 ${bad
 c=$(call file.json "/files?key=${key}"); got=$(curl -s -m 20 "$(field file.json file_url)" | openssl dgst -sha256 -r | cut -c1-64)
 if [ "$c" = "200" ] && [ "$(field file.json expires_in)" = "300" ] && [ "$got" = "$sha" ]; then result "${API_ITEMS[1]}" PASS "${key} 200, 300초, 해시 일치"
 else result "${API_ITEMS[1]}" FAIL "${key}: ${c}, $(field file.json expires_in)초, 해시 ${got}"; fi
-c=$(call nofile.json "/files?key=schema/not-in-manifest.json")
-if [ "$c" = "403" ]; then result "${API_ITEMS[2]}" PASS "403"; else result "${API_ITEMS[2]}" FAIL "${c} (403이어야)"; fi
+if [ "$nofile" = "403" ]; then result "${API_ITEMS[2]}" PASS "403"; else result "${API_ITEMS[2]}" FAIL "${nofile} (403이어야)"; fi
 
 month=$("$PY" -c 'import datetime as d; print((d.date.today().replace(day=1) - d.timedelta(days=1)).strftime("%Y-%m"))')
 body() { printf '{"signals":[{"business_no":"1234567890","item_name":"SUS 볼트 M8","spec":%s,"evidence":"goods_received","base_month":"%s"}]}' "$1" "$month" > "${W}/$2"; }
