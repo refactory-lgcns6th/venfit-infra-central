@@ -1,7 +1,7 @@
 """배포 API 자리 채움 코드 (실제 구현은 venfit-central의 api/).
 
 **README의 형식을 모두 구현한 것이 아니다.** 처음 apply 뒤 함수가 뜨고 권한이 맞는지만 본다.
-없는 것: GET /files, POST /signals/consent, customer_ref 가명, spec 목록, 서명된 목록을 응답에 바로 담기.
+없는 것: GET /files, POST /signals/consent, customer_ref 가명, spec 목록.
 
 모든 요청에 헤더 x-customer-id, x-customer-key 가 필요하다.
 고객사 키는 Secrets Manager에 {고객사ID: sha256(키)} 형태로 둔다.

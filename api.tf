@@ -1,5 +1,5 @@
 # 배포 API: 고객사 동기화 작업(mirror)이 부른다.
-#   GET  /manifest : 고객사 키 확인 -> 서명된 배포 묶음 목록
+#   GET  /manifest : 고객사 키 확인 -> 서명된 배포 묶음 목록의 5분짜리 S3 서명 URL
 #   GET  /files    : 목록에 있는 파일의 5분짜리 S3 서명 URL
 #   POST /signals  : 관리자가 동의한 입고 신호를 bundle 버킷 signals/<customer_ref>/<받은 날>/ 에 쓴다
 #   POST /signals/consent : 신호 제공 동의·철회를 consent/ 에 쓴다. 형식은 README "배포 API 경로"
