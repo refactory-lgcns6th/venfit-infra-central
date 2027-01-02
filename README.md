@@ -1,9 +1,6 @@
-# venfit-infra-central-v2
+# venfit-infra-central
 
-벤핏 중앙 서버 인프라(Terraform). 기존 [venfit-infra-central](https://github.com/refactory-lgcns6th/venfit-infra-central)의 내용을 PR로 나눠 검토받고 승인받으며 옮기는 레포.
-
-- 작업 규칙: [AGENTS.md](AGENTS.md)
-- 이관이 끝날 때까지 실제 기준은 기존 레포임
+작업 규칙: [AGENTS.md](AGENTS.md)
 
 벤핏 **중앙 서버** 인프라(Terraform). 벤핏이 직접 운영하는 계정(지금은 팀원 개인 AWS 계정, 서울 리전)에만 배포한다.
 고객사에 설치하는 사내 벤핏 인프라는 [venfit-infra-customer](https://github.com/refactory-lgcns6th/venfit-infra-customer) 레포에 있다.
