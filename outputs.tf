@@ -21,12 +21,34 @@ output "collector_ecr_url" {
   value       = aws_ecr_repository.collector.repository_url
 }
 
+output "ecs_cluster" {
+  value = aws_ecs_cluster.this.name
+}
+
+output "collector_task_definition" {
+  value = aws_ecs_task_definition.collector.family
+}
+
 output "collector_run_network" {
   description = "aws ecs run-task로 손으로 돌릴 때 쓰는 네트워크 값"
   value = {
     subnets         = module.vpc.public_subnets
     security_groups = [aws_security_group.collector.id]
   }
+}
+
+output "distribution_api_url" {
+  description = "고객사 미러링 작업이 부를 주소"
+  value       = aws_lambda_function_url.distribution_api.function_url
+}
+
+output "bundle_signing_key_arn" {
+  description = "묶음 서명 KMS 키. 공개키는 aws kms get-public-key 로 받는다"
+  value       = aws_kms_key.bundle_signing.arn
+}
+
+output "bundle_signing_key_alias" {
+  value = aws_kms_alias.bundle_signing.name
 }
 
 output "neo4j_instance_id" {
