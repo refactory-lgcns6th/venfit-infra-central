@@ -25,6 +25,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # 받아들이기로 한 항목은 .trivyignore에 이유와 함께 적는다.
+      # terraform init이 내려받은 외부 모듈까지 검사하지 않게 맨 먼저 돈다
+      - name: 보안 설정(Trivy)
+        run: |
+          cd "$RUNNER_TEMP"
+          f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSLo "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
+          echo "${TRIVY_SHA256}  $f" | sha256sum -c -
+          tar -xzf "$f" trivy
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/trivy" config --severity HIGH,CRITICAL --exit-code 1 --format table .
+
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: ${{ env.TF_VERSION }}
@@ -66,14 +78,3 @@ jobs:
           }
           t '' '' db-check,sign
           t '{"name":"NEO4J_URI","value":"bolt://x:7687"}' ',{"name":"NEO4J_USER","valueFrom":"c"},{"name":"NEO4J_PASSWORD","valueFrom":"d"}' db-check,neo4j-check,sign
-
-      # 받아들이기로 한 항목은 .trivyignore에 이유와 함께 적는다
-      - name: 보안 설정(Trivy)
-        run: |
-          cd "$RUNNER_TEMP"
-          f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSLo "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
-          echo "${TRIVY_SHA256}  $f" | sha256sum -c -
-          tar -xzf "$f" trivy
-          cd "$GITHUB_WORKSPACE"
-          "$RUNNER_TEMP/trivy" config --severity HIGH,CRITICAL --exit-code 1 --format table .
