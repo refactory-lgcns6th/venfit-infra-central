@@ -291,7 +291,7 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
 
 - Environment `central`: main 브랜치에서만 배포 가능. apply 역할은 이 Environment에서만 쓸 수 있다(OIDC 조건).
 - **OIDC `sub` 형식**: 2026-07-15 이후에 만든 레포는 `repo:소유자@ID/레포@ID:...`를 쓴다([GitHub 문서](https://docs.github.com/en/actions/reference/security/oidc)). bootstrap의 `github_subject_prefix`, `app_github_subject_prefix`가 이 값이다. 레포를 새로 만들거나 옮기면 `gh api repos/<소유자>/<레포>/actions/oidc/customization/sub`의 `sub_claim_prefix`로 바꾼다.
-- **main은 PR로만 바뀐다.** 자동 검사 `check`, `pr-rules`와 리뷰 승인 1명이 필수이고, 리뷰 대화를 모두 해결해야 병합할 수 있다. Environment 승인자 지정은 아직 걸지 않았다. apply는 main에서 수동 실행으로만 한다.
+- **main은 PR로만 바뀐다.** 자동 검사 `check`, `pr-rules`, `self-review`와 리뷰 승인 1명이 필수이고, 리뷰 대화를 모두 해결해야 병합할 수 있다. Environment 승인자 지정은 아직 걸지 않았다. apply는 main에서 수동 실행으로만 한다.
 
 ## 계정 연결 전에도 되는 것
 
