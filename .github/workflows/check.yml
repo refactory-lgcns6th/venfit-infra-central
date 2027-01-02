@@ -1,0 +1,79 @@
+# Terraform 검사: PR과 main 반영 때 돈다. AWS에는 접속하지 않는다.
+# 이관 중이라 아직 없는 파일의 검사는 건너뛰고, 파일이 들어오면 저절로 켜진다.
+name: check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.10.5"
+  TF_IN_AUTOMATION: "true"
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - uses: terraform-linters/setup-tflint@90f302c255ef959cbfb4bd10581afecdb7ece3e6 # v4.1.1
+
+      - name: Terraform 형식
+        run: terraform fmt -check -recursive -diff
+
+      - name: Terraform 문법과 린트
+        env:
+          # 플러그인 설치 때 GitHub API를 로그인한 상태로 불러 공용 IP 요청 한도(403)를 피한다
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+          for dir in . bootstrap; do
+            compgen -G "$dir/*.tf" > /dev/null || { echo "$dir: .tf 파일 없음, 건너뜀"; continue; }
+            echo "== $dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            tflint --chdir="$dir" --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
+          done
+
+      - name: 사전 점검 스크립트(shellcheck, dry-run)
+        if: ${{ hashFiles('scripts/precheck/*.sh') != '' }}
+        run: |
+          shellcheck -x -P scripts/precheck scripts/precheck/*.sh
+          shellcheck -s sh precheck/task/*.sh
+          make precheck-dry-run ENV=precheck
+          make precheck-dry-run ENV=prod
+
+      - name: task_def.py (중앙 Neo4j가 없을 때와 있을 때)
+        if: ${{ hashFiles('scripts/precheck/task_def.py') != '' }}
+        run: |
+          set -euo pipefail
+          t() { # $1 환경 변수 JSON, $2 더할 비밀 값 JSON, $3 기대하는 컨테이너 이름
+            echo '{"taskDefinition":{"taskRoleArn":"t","executionRoleArn":"e","networkMode":"awsvpc","cpu":"1024","memory":"2048","containerDefinitions":[{"environment":['"$1"'],"secrets":[{"name":"DB_CREDENTIALS","valueFrom":"a"},{"name":"PUBLIC_API_KEYS","valueFrom":"b"}'"$2"'],"logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"g","awslogs-region":"r","awslogs-stream-prefix":"c"}}}]}}' \
+              | python3 scripts/precheck/task_def.py f db sign precheck/task/db-check.sh precheck/task/sign-manifest.sh neo4j precheck/task/neo4j-check.sh \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["containerDefinitions"]; assert [x["name"] for x in c]==sys.argv[1].split(","), c; assert [s["name"] for s in c[0]["secrets"]]==["DB_CREDENTIALS"]; print("ok")' "$3"
+          }
+          t '' '' db-check,sign
+          t '{"name":"NEO4J_URI","value":"bolt://x:7687"}' ',{"name":"NEO4J_USER","valueFrom":"c"},{"name":"NEO4J_PASSWORD","valueFrom":"d"}' db-check,neo4j-check,sign
+
+      # 받아들이기로 한 항목은 .trivyignore에 이유와 함께 적는다
+      - name: 보안 설정(Trivy)
+        run: |
+          cd "$RUNNER_TEMP"
+          f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSLo "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
+          echo "${TRIVY_SHA256}  $f" | sha256sum -c -
+          tar -xzf "$f" trivy
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/trivy" config --severity HIGH,CRITICAL --exit-code 1 --format table .

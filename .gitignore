@@ -1,0 +1,26 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+.build/
+
+# 실제 값이 들어가는 파일 (예시 파일만 커밋)
+*.tfvars
+!*.tfvars.example
+backend.hcl
+!backend.hcl.example
+backend.*.hcl
+!backend.*.hcl.example
+bootstrap/terraform.tfstate.d/
+
+# 사전 점검 결과(계정 ID·시험용 고객사 키가 들어간다)
+precheck-results/
+
+# 기타
+.DS_Store
+.idea/
+.vscode/
+__pycache__/
