@@ -263,7 +263,6 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
 
 사전 점검(12/20에 끝냄. venfit-infra-customer와 같은 개인 계정, 고객사를 지운 뒤 만들고 같은 날 지움)은 [docs/precheck.md](docs/precheck.md)의 `make precheck-*` 명령으로 한다(`envs/precheck.tfvars.example`, `scripts/precheck/`). 아래는 운영 계정 순서다.
 
-> 이 레포에는 아직 plan·apply 워크플로와 AWS 연결 값이 없다. 4번의 GitHub 설정과 6·7번의 plan 댓글, **Run workflow**는 지금 기존 레포에서만 된다(아래 "기준 레포를 바꿀 때 챙길 것").
 
 
 1. 루트 계정에 MFA를 걸고, 루트 액세스 키는 만들지 않는다.
@@ -293,13 +292,13 @@ sudo sha256sum /var/lib/venfit-neo4j/dump/base-vN.dump
 
 ## GitHub 설정 (현재)
 
-- Environment `central`(기존 레포에만 있다): main 브랜치에서만 배포 가능. apply 역할은 이 Environment에서만 쓸 수 있다(OIDC 조건).
+- Environment `central`: main 브랜치에서만 배포 가능. apply 역할은 이 Environment에서만 쓸 수 있다(OIDC 조건).
 - **OIDC `sub` 형식**: 2026-07-15 이후에 만든 레포는 `repo:소유자@ID/레포@ID:...`를 쓴다([GitHub 문서](https://docs.github.com/en/actions/reference/security/oidc)). bootstrap의 `github_subject_prefix`, `app_github_subject_prefix`가 이 값이다. 레포를 새로 만들거나 옮기면 `gh api repos/<소유자>/<레포>/actions/oidc/customization/sub`의 `sub_claim_prefix`로 바꾼다.
-- **main은 PR로만 바뀐다.** 자동 검사 `check`, `pr-rules`와 리뷰 승인 1명이 필수이고, 리뷰 대화를 모두 해결해야 병합할 수 있다. Environment 승인자 지정은 아직 걸지 않았다. apply는 기존 레포의 main에서 수동 실행으로만 한다.
+- **main은 PR로만 바뀐다.** 자동 검사 `check`, `pr-rules`와 리뷰 승인 1명이 필수이고, 리뷰 대화를 모두 해결해야 병합할 수 있다. Environment 승인자 지정은 아직 걸지 않았다. apply는 main에서 수동 실행으로만 한다.
 
 ## 계정 연결 전에도 되는 것
 
-PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.77.0, HIGH·CRITICAL)가 돈다(AWS 접속 없음). 받아 들이기로 한 보안 항목은 `.trivyignore`에 이유와 함께 적는다. 기존 레포의 plan·apply 작업은 레포 변수 `AWS_CONNECTED`가 `true`가 아니면 건너뛴다.
+PR마다 `terraform fmt`, `validate`, `tflint`와 보안 설정 검사(Trivy 0.77.0, HIGH·CRITICAL)가 돈다(AWS 접속 없음). 받아 들이기로 한 보안 항목은 `.trivyignore`에 이유와 함께 적는다. plan·apply 작업은 레포 변수 `AWS_CONNECTED`가 `true`가 아니면 건너뛴다.
 
 ```
 terraform init -backend=false
@@ -335,9 +334,3 @@ terraform validate
 중앙 Neo4j는 월 약 $7~8(하루 3시간 EC2 $3.9, 디스크 30GB $2.7, 스냅샷 $1 이하).
 **합치면 한 달 약 $35~40으로 월 예산 알림($30)을 넘을 수 있다.** 알림 금액은 그대로 둔다(작업 지시 v10).
 NAT와 인터페이스 엔드포인트를 두지 않아 고정비를 줄였다.
-
-## 기준 레포를 바꿀 때 챙길 것
-
-- PR의 plan 댓글과 수동 apply(기존 `terraform.yml`의 `plan`·`apply` 작업): AWS에 접속하므로 처음 구성에서 뺌. PR로 검토받고 옮김
-- Secret `AWS_PLAN_ROLE_ARN`·`TF_STATE_BUCKET`, Variable `AWS_CONNECTED`·`AWS_REGION`, Environment `central`
-- AWS 역할이 믿는 레포 주소(`bootstrap`의 `github_subject_prefix`): 기존 레포로 고정돼 있음
