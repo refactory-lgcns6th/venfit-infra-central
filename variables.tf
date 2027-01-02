@@ -73,3 +73,9 @@ variable "secret_recovery_window_days" {
     error_message = "0 또는 7~30."
   }
 }
+
+variable "force_destroy_data" {
+  description = "지울 때 S3 버킷 안 객체와 ECR 이미지까지 함께 지운다. 사전 점검에서만 true"
+  type        = bool
+  default     = false
+}
