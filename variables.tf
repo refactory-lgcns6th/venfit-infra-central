@@ -79,3 +79,59 @@ variable "force_destroy_data" {
   type        = bool
   default     = false
 }
+
+variable "collector_schedule_enabled" {
+  description = "매일 배치와 Neo4j 시작 스케줄을 켤지. venfit-central의 daily 명령이 아직 구현 전이라 꺼 둔다(켜면 매일 실패한다). 구현되면 true로 바꾼다"
+  type        = bool
+  default     = false
+}
+
+# ---------- 중앙 Neo4j ----------
+variable "enable_central_neo4j" {
+  description = "중앙 Neo4j EC2(그래프 원본)를 만들지. 중앙 RDS가 정본이라 지워도 다시 채울 수 있다"
+  type        = bool
+  default     = true
+}
+
+variable "neo4j_instance_type" {
+  description = "arm64여야 한다(AMI가 arm64)"
+  type        = string
+  default     = "t4g.medium"
+}
+
+variable "neo4j_start_schedule" {
+  description = "Neo4j를 켜는 시각(서울 시간). 배치(collector_schedule) 30분 전으로 맞춘다"
+  type        = string
+  default     = "cron(30 2 * * ? *)"
+}
+
+variable "neo4j_stop_schedule" {
+  description = "Neo4j를 끄는 시각(서울 시간). 배치가 더 오래 걸리면 늦춘다. 1시간에 약 0.04 USD"
+  type        = string
+  default     = "cron(30 5 * * ? *)"
+}
+
+# ---------- 비용 ----------
+variable "budget_limit_usd" {
+  description = "월 예산(USD). 환경마다 envs/<환경>.tfvars에서 정한다: 운영(prod) 30, 사전 점검(precheck) 20"
+  type        = number
+  default     = 30
+}
+
+variable "budget_alert_thresholds" {
+  description = "실제 금액이 예산의 몇 %를 넘으면 메일을 보낼지. 예측 100% 알림은 따로 하나 더 있다(예산 하나에 알림 5개까지)"
+  type        = list(number)
+  default     = [50, 80, 100]
+
+  validation {
+    condition     = length(var.budget_alert_thresholds) <= 4 && alltrue([for t in var.budget_alert_thresholds : t > 0])
+    error_message = "알림 비율은 4개 이하, 0보다 커야 한다(예측 100% 알림을 합쳐 5개 한도)."
+  }
+}
+
+variable "budget_emails" {
+  description = "예산 경보를 받을 메일(공개 로그에 나오지 않게 sensitive)"
+  type        = list(string)
+  default     = []
+  sensitive   = true
+}
