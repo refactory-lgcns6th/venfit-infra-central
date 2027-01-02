@@ -1,0 +1,6 @@
+# 사전 점검 state. 10_bootstrap.sh가 backend.precheck.hcl을 자동으로 만든다. 손으로 만들 때만 복사한다.
+bucket       = "venfit-central-tfstate-<계정 ID>" # TODO(사람): bootstrap 출력 state_bucket
+key          = "central/terraform.tfstate"
+region       = "ap-northeast-2"
+use_lockfile = true
+profile      = "precheck" # TODO(사람): AWS CLI 프로필 이름
