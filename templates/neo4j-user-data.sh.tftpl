@@ -1,0 +1,37 @@
+#!/bin/bash
+# 중앙 Neo4j 서버 첫 부팅. 이후 켜질 때는 Docker가 컨테이너를 다시 띄운다(--restart unless-stopped).
+# 기록: /var/log/cloud-init-output.log (SSM으로 접속해 본다)
+set -euo pipefail
+
+# 공인 IPv4가 없어 IPv6로만 나간다. SSM 에이전트가 IPv6 주소가 있는 엔드포인트를 쓰게 한다
+# https://github.com/aws/amazon-ssm-agent (Agent.UseDualStackEndpoint, 3.3.3270.0부터)
+echo '{"Agent": {"UseDualStackEndpoint": true}}' > /etc/amazon/ssm/amazon-ssm-agent.json
+systemctl restart amazon-ssm-agent
+
+dnf install -y docker jq
+systemctl enable --now docker
+
+for i in 1 2 3 4 5; do docker pull ${image} && break; sleep 10; done
+
+mkdir -p /var/lib/venfit-neo4j/data /var/lib/venfit-neo4j/logs
+chown -R 7474:7474 /var/lib/venfit-neo4j
+
+# 비밀번호는 명령줄과 user data에 남기지 않는다(root만 읽는 파일로 넘긴다)
+umask 077
+aws secretsmanager get-secret-value --region ${region} --secret-id ${secret_id} --query SecretString --output text \
+  | jq -r '"NEO4J_AUTH=\(.username)/\(.password)"' > /root/neo4j.env
+
+# 원본이라 쓰기 가능. HTTP(7474)는 끄고 bolt만 연다. 메모리 4 GiB 가운데 힙 1.5 + 페이지 캐시 1
+docker run -d --name neo4j --restart unless-stopped \
+  --env-file /root/neo4j.env \
+  -e NEO4J_server_http_enabled=false \
+  -e NEO4J_server_memory_heap_initial__size=1536m \
+  -e NEO4J_server_memory_heap_max__size=1536m \
+  -e NEO4J_server_memory_pagecache_size=1g \
+  -e NEO4J_dbms_usage__report_enabled=false \
+  -p 7687:7687 \
+  -v /var/lib/venfit-neo4j/data:/data -v /var/lib/venfit-neo4j/logs:/logs \
+  --log-opt max-size=20m --log-opt max-file=3 \
+  ${image}
+rm -f /root/neo4j.env
+echo "neo4j 시작"
